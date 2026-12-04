@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import { env } from './config/env';
 import { errorHandler, notFoundHandler } from './middleware/errorHandler';
 import { authRouter } from './routes/auth.routes';
+import { comparisonRouter } from './routes/comparison.routes';
 import { dashboardRouter } from './routes/dashboard.routes';
 import { documentRouter } from './routes/document.routes';
 import { projectRouter } from './routes/project.routes';
@@ -32,6 +33,7 @@ export function createApp() {
   app.use('/api/dashboard', dashboardRouter);
   app.use('/api/projects', projectRouter);
   app.use('/api/documents', documentRouter);
+  app.use('/api/comparisons', comparisonRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

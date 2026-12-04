@@ -13,6 +13,14 @@ const schema = z
     REFRESH_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(7),
     COOKIE_SECURE: z.enum(['true', 'false']).default('false'),
     COOKIE_SAMESITE: z.enum(['lax', 'strict', 'none']).default('lax'),
+    // Optional so the app still starts without it; comparisons then fail with a clear message.
+    OPENAI_API_KEY: z
+      .string()
+      .optional()
+      .transform((v) => (v && v.trim() ? v.trim() : undefined)),
+    OPENAI_MODEL: z.string().min(1).default('gpt-4o-mini'),
+    OPENAI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(120000).default(30000),
+    OPENAI_MAX_RETRIES: z.coerce.number().int().min(0).max(3).default(1),
     MAX_UPLOAD_MB: z.coerce.number().positive().max(50).default(5),
     STORAGE_DIR: z.string().min(1).default('./storage'),
   })

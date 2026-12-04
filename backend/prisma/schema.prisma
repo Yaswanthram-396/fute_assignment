@@ -19,9 +19,11 @@ model Organisation {
   slug      String   @unique
   createdAt DateTime @default(now())
 
-  users     User[]
-  projects  Project[]
-  documents Document[]
+  users       User[]
+  projects    Project[]
+  documents   Document[]
+  comparisons Comparison[]
+  changes     Change[]
 
   @@map("organisations")
 }
@@ -39,6 +41,7 @@ model User {
   organisation  Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   refreshTokens RefreshToken[]
   documents     Document[]
+  comparisons   Comparison[]
 
   @@index([organisationId, role])
   @@map("users")
@@ -53,6 +56,7 @@ model Project {
 
   organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   documents    Document[]
+  comparisons  Comparison[]
 
   @@unique([organisationId, name])
   // Lets Document reference (project, organisation) together, so the database
@@ -89,10 +93,117 @@ model Document {
   project      Project      @relation(fields: [projectId, organisationId], references: [id, organisationId], onDelete: Restrict)
   uploadedBy   User         @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
 
+  comparisonsAsOld Comparison[] @relation("ComparisonOldDocument")
+  comparisonsAsNew Comparison[] @relation("ComparisonNewDocument")
+
   // Two uploads can never end up with the same version number.
   @@unique([projectId, versionNumber])
+  // Lets Comparison reference (document, project) together, so both documents
+  // of a comparison are guaranteed to belong to the comparison's project.
+  @@unique([id, projectId])
   @@index([organisationId, projectId])
   @@map("documents")
+}
+
+enum ComparisonStatus {
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+enum ChangeType {
+  CHANGED
+  ADDED
+  REMOVED
+}
+
+enum ChangeStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum Department {
+  MARKETING
+  SALES
+  OPERATIONS
+  UNKNOWN
+}
+
+enum Confidence {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+// One comparison per (old, new) document pair, ever. A retry re-runs the same
+// row instead of creating a second one, which is what prevents duplicates.
+model Comparison {
+  id               String           @id @default(uuid())
+  organisationId   String
+  projectId        String
+  oldDocumentId    String
+  newDocumentId    String
+  status           ComparisonStatus @default(PROCESSING)
+  attempts         Int              @default(1)
+  errorCode        String?
+  errorMessage     String?
+  // AI processing metadata (cost and latency tracking)
+  aiModel          String?
+  promptTokens     Int?
+  completionTokens Int?
+  latencyMs        Int?
+  // Fields present in both versions with identical values: [{ field, value }]
+  unchangedFields  Json             @default("[]")
+  createdById      String
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  completedAt      DateTime?
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  project      Project      @relation(fields: [projectId, organisationId], references: [id, organisationId], onDelete: Restrict)
+  oldDocument  Document     @relation("ComparisonOldDocument", fields: [oldDocumentId, projectId], references: [id, projectId], onDelete: Restrict)
+  newDocument  Document     @relation("ComparisonNewDocument", fields: [newDocumentId, projectId], references: [id, projectId], onDelete: Restrict)
+  createdBy    User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  changes      Change[]
+
+  @@unique([oldDocumentId, newDocumentId])
+  @@unique([id, organisationId])
+  @@index([organisationId, projectId, createdAt])
+  @@map("comparisons")
+}
+
+// A factual difference between two versions. old/new values and evidence come
+// from the deterministic diff; only the business-impact columns come from AI.
+model Change {
+  id             String     @id @default(uuid())
+  organisationId String
+  comparisonId   String
+  position       Int
+  fieldKey       String
+  fieldName      String
+  changeType     ChangeType
+  oldValue       String?
+  newValue       String?
+  oldEvidence    String?
+  newEvidence    String?
+
+  affectedDepartment Department
+  businessImpact     String
+  suggestedAction    String
+  impactInferred     Boolean
+  confidence         Confidence
+  uncertaintyNote    String?
+
+  status    ChangeStatus @default(PENDING)
+  createdAt DateTime     @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  comparison   Comparison   @relation(fields: [comparisonId, organisationId], references: [id, organisationId], onDelete: Restrict)
+
+  @@unique([comparisonId, fieldKey])
+  @@index([organisationId, status])
+  @@map("changes")
 }
 
 // Refresh tokens are opaque random strings. Only a SHA-256 hash is stored, so a
