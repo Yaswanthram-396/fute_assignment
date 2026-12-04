@@ -95,6 +95,6 @@ export function useNotifications() {
 // Where clicking a notification should take each role.
 export function notificationLink(role: Role, n: AppNotification): string {
   if (role === 'MARKETING') return `/marketing/changes?change=${n.change.id}`
-  if (role === 'REVIEWER') return `/reviewer/reviews/${n.change.id}`
+  if (role === 'REVIEWER') return `/reviewer/reviews`
   return `/projects/${n.change.project.id}`
 }

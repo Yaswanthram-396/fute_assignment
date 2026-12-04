@@ -13,6 +13,7 @@ import { EmptyState } from './ui/feedback'
 export const DEPARTMENT_OPTIONS = (Object.keys(DEPARTMENT_LABEL) as Department[]).map((value) => ({ value, label: DEPARTMENT_LABEL[value] }))
 
 // The review list used by the Reviewer overview and the Reviews screen.
+// One row is one whole project update (v1 → v2), approved or rejected as a unit.
 export function ReviewTable({
   items,
   emptyTitle,
@@ -24,31 +25,33 @@ export function ReviewTable({
 }) {
   const columns: Column<ReviewListItem>[] = [
     {
-      key: 'change',
-      header: 'Change',
+      key: 'update',
+      header: 'Project update',
       primary: true,
       cell: (i) => (
         <Link to={`/reviewer/reviews/${i.id}`} className="group block min-w-0">
-          <span className="block truncate font-medium text-ink group-hover:text-brand">{i.fieldName}</span>
+          <span className="block truncate font-medium text-ink group-hover:text-brand">{i.project.name}</span>
           <span className="block truncate text-xs text-muted">
-            {i.project.name} · v{i.oldVersion} → v{i.newVersion}
+            v{i.oldVersion} → v{i.newVersion} · started by {i.createdBy.name}
           </span>
         </Link>
       ),
     },
     {
-      key: 'values',
-      header: 'Old → New',
+      key: 'changes',
+      header: 'Changes',
       cell: (i) => (
-        <span className="block min-w-0 text-sm">
-          <span className="text-muted line-through decoration-muted/40">{i.oldValue ?? '—'}</span>
-          <span className="mx-1.5 text-sage">→</span>
-          <span className="font-medium text-brand">{i.newValue ?? '—'}</span>
+        <span className="flex flex-wrap items-center gap-1.5">
+          <span className="tabular-nums">{i.changeCount}</span>
+          {i.departments.map((d) => (
+            <Badge key={d} tone="blue">
+              {DEPARTMENT_LABEL[d]}
+            </Badge>
+          ))}
         </span>
       ),
     },
-    { key: 'dept', header: 'Department', cell: (i) => <Badge tone="blue">{DEPARTMENT_LABEL[i.affectedDepartment]}</Badge> },
-    { key: 'date', header: 'Compared', cell: (i) => <span className="whitespace-nowrap text-muted">{formatDate(i.comparisonDate)}</span> },
+    { key: 'date', header: 'Compared', cell: (i) => <span className="whitespace-nowrap text-muted">{formatDate(i.createdAt)}</span> },
     { key: 'status', header: 'Status', cell: (i) => <StatusBadge status={i.status} /> },
     {
       key: 'open',
@@ -63,7 +66,7 @@ export function ReviewTable({
   ]
   return (
     <DataTable
-      label="Changes"
+      label="Project updates"
       columns={columns}
       rows={items}
       rowKey={(i) => i.id}

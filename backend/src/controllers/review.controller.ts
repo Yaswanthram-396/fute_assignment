@@ -7,18 +7,13 @@ export async function list(req: Request, res: Response) {
 }
 
 export async function get(req: Request, res: Response) {
-  const id = parseId(req.params.id, 'Change');
+  const id = parseId(req.params.id, 'Review');
   res.json({ data: await reviews.getReview(req.auth!.organisationId, id) });
 }
 
-export async function history(req: Request, res: Response) {
-  const id = parseId(req.params.id, 'Change');
-  res.json({ data: await reviews.getHistory(req.auth!.organisationId, id) });
-}
-
 export async function decide(req: Request, res: Response) {
-  const id = parseId(req.params.id, 'Change');
-  res.json({ data: await reviews.decide(req.auth!, id, req.body) });
+  const id = parseId(req.params.id, 'Review');
+  res.json({ data: await reviews.decideComparison(req.auth!, id, req.body) });
 }
 
 export async function approved(req: Request, res: Response) {

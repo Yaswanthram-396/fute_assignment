@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom'
 import { errorMessage } from '../api/client'
 import { listApprovedChanges, type ApprovedChange } from '../api/reviews'
 import { useAuth } from '../auth/AuthContext'
-import { AccessCheck } from '../components/AccessCheck'
 import { Badge } from '../components/Badge'
 import { DEPARTMENT_LABEL } from '../components/ChangeComparison'
 import { buttonClass } from '../components/ui/Button'
@@ -191,7 +190,6 @@ export function MarketingDashboard() {
           </div>
         )}
 
-        <AccessCheck />
       </div>
     </>
   )

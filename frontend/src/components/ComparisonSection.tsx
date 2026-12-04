@@ -25,10 +25,12 @@ export function ComparisonSection({
   projectId,
   documents,
   canCompare,
+  onChanged,
 }: {
   projectId: string
   documents: DocumentSummary[] // newest first
   canCompare: boolean
+  onChanged?: () => void // lets the page refresh the project's review status
 }) {
   const { notify } = useToast()
   const [history, setHistory] = useState<ComparisonSummary[] | null>(null)
@@ -87,6 +89,7 @@ export function ComparisonSection({
     } finally {
       setBusy(false)
       void refreshHistory()
+      onChanged?.()
     }
   }
 

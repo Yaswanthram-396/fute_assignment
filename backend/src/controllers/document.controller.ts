@@ -19,3 +19,8 @@ export async function get(req: Request, res: Response) {
   const id = parseId(req.params.id, 'Document');
   res.json({ data: await documents.getDocument(req.auth!.organisationId, id) });
 }
+
+export async function remove(req: Request, res: Response) {
+  const id = parseId(req.params.id, 'Document');
+  res.json({ data: await documents.removeDocument(req.auth!.organisationId, id) });
+}

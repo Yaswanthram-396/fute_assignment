@@ -1,15 +1,18 @@
-import { ChevronDown, FileText } from 'lucide-react'
+import { ChevronDown, FileText, Trash2 } from 'lucide-react'
 import { useState } from 'react'
 import { errorMessage } from '../api/client'
-import { getDocument, type DocumentDetail, type DocumentSummary } from '../api/projects'
+import { getDocument, removeDocument, type DocumentDetail, type DocumentSummary } from '../api/projects'
 import { formatBytes, formatDateTime } from '../lib/format'
 import { Badge } from './Badge'
+import { ConfirmationDialog } from './ui/ConfirmationDialog'
 import { EmptyState } from './ui/feedback'
 import { Section } from './ui/PageHeader'
+import { useToast } from './ui/Toast'
 
-export function DocumentHistory({ documents }: { documents: DocumentSummary[] }) {
+// `onChanged` is given only to Designers: it turns on the Remove button.
+export function DocumentHistory({ documents, onChanged }: { documents: DocumentSummary[]; onChanged?: () => void }) {
   return (
-    <Section flush title="Version history" description="Newest first. A version is never overwritten.">
+    <Section flush title="Version history" description="Newest first. A version is never overwritten; one uploaded by mistake can be removed until it has been compared.">
       {documents.length === 0 ? (
         <EmptyState icon={FileText} title="No documents yet">
           Upload the first version of this project's document to start its history.
@@ -17,7 +20,7 @@ export function DocumentHistory({ documents }: { documents: DocumentSummary[] })
       ) : (
         <ol className="divide-y divide-line">
           {documents.map((d, i) => (
-            <DocumentVersionItem key={d.id} doc={d} latest={i === 0} />
+            <DocumentVersionItem key={d.id} doc={d} latest={i === 0} onChanged={onChanged} />
           ))}
         </ol>
       )}
@@ -26,8 +29,11 @@ export function DocumentHistory({ documents }: { documents: DocumentSummary[] })
 }
 
 // One version: its number, file details, who uploaded it, and its extracted text on demand.
-export function DocumentVersionItem({ doc, latest }: { doc: DocumentSummary; latest: boolean }) {
+export function DocumentVersionItem({ doc, latest, onChanged }: { doc: DocumentSummary; latest: boolean; onChanged?: () => void }) {
+  const { notify } = useToast()
   const [open, setOpen] = useState(false)
+  const [confirming, setConfirming] = useState(false)
+  const [removing, setRemoving] = useState(false)
   const [detail, setDetail] = useState<DocumentDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
 
@@ -41,6 +47,21 @@ export function DocumentVersionItem({ doc, latest }: { doc: DocumentSummary; lat
       } catch (e) {
         setError(errorMessage(e, 'Could not load the document'))
       }
+    }
+  }
+
+  async function remove() {
+    setRemoving(true)
+    try {
+      await removeDocument(doc.id)
+      notify('success', `Removed version ${doc.versionNumber} (${doc.fileName}).`)
+      setConfirming(false)
+      onChanged?.()
+    } catch (e) {
+      setConfirming(false)
+      notify('error', errorMessage(e, 'Could not remove this version'))
+    } finally {
+      setRemoving(false)
     }
   }
 
@@ -71,7 +92,29 @@ export function DocumentVersionItem({ doc, latest }: { doc: DocumentSummary; lat
           {open ? 'Hide text' : 'View text'}
           <ChevronDown className={`size-3.5 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
         </button>
+        {onChanged && (
+          <button
+            onClick={() => setConfirming(true)}
+            aria-label={`Remove version ${doc.versionNumber}`}
+            className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-danger hover:bg-danger-soft"
+          >
+            <Trash2 className="size-3.5" aria-hidden />
+            Remove
+          </button>
+        )}
       </div>
+
+      <ConfirmationDialog
+        open={confirming}
+        title={`Remove version ${doc.versionNumber}?`}
+        confirmLabel="Remove version"
+        tone="danger"
+        loading={removing}
+        onConfirm={() => void remove()}
+        onCancel={() => setConfirming(false)}
+      >
+        “{doc.fileName}” and its stored file will be deleted. This cannot be undone. A version that has already been compared cannot be removed.
+      </ConfirmationDialog>
 
       {open && (
         <div className="mt-3 pl-14">

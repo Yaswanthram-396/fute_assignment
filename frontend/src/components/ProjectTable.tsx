@@ -3,6 +3,7 @@ import { Link } from 'react-router-dom'
 import type { Project } from '../api/projects'
 import { timeAgo } from '../lib/format'
 import { Badge } from './Badge'
+import { StatusBadge } from './StatusBadge'
 import { buttonClass } from './ui/Button'
 import { DataTable, type Column } from './ui/DataTable'
 import { EmptyState } from './ui/feedback'
@@ -39,6 +40,11 @@ export function ProjectTable({
       key: 'version',
       header: 'Latest version',
       cell: (p) => (p.latestVersion ? <Badge tone="blue">v{p.latestVersion}</Badge> : <span className="text-muted">No documents</span>),
+    },
+    {
+      key: 'status',
+      header: 'Review status',
+      cell: (p) => (p.reviewStatus ? <StatusBadge status={p.reviewStatus} /> : <span className="text-muted">Not compared yet</span>),
     },
     { key: 'docs', header: 'Documents', cell: (p) => <span className="tabular-nums">{p.documentCount}</span> },
     { key: 'updated', header: 'Last updated', cell: (p) => <span className="whitespace-nowrap text-muted">{timeAgo(p.lastUpdated)}</span> },

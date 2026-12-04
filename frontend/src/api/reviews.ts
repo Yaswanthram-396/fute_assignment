@@ -7,21 +7,17 @@ export interface ReviewCounts {
   REJECTED: number
 }
 
+// A review is one whole project update (a comparison). It is decided as a unit.
 export interface ReviewListItem {
   id: string
-  fieldName: string
-  changeType: ChangeType
-  oldValue: string | null
-  newValue: string | null
-  affectedDepartment: Department
-  confidence: Confidence
-  impactInferred: boolean
-  status: ChangeStatus
+  createdAt: string
+  createdBy: { id: string; name: string }
   project: { id: string; name: string }
-  comparisonId: string
-  comparisonDate: string
   oldVersion: number
   newVersion: number
+  changeCount: number
+  departments: Department[]
+  status: ChangeStatus
   decision: DecisionEntry | null
 }
 
@@ -40,16 +36,16 @@ interface DocumentInfo {
   createdAt: string
 }
 
-export type ReviewDetail = Omit<Change, 'fieldKey' | 'approvals'> & {
+export interface ReviewDetail {
+  id: string
+  createdAt: string
+  createdBy: { id: string; name: string }
   project: { id: string; name: string; description: string | null }
-  comparison: {
-    id: string
-    createdAt: string
-    createdBy: { id: string; name: string }
-    oldDocument: DocumentInfo
-    newDocument: DocumentInfo
-  }
-  history: DecisionEntry[]
+  oldDocument: DocumentInfo
+  newDocument: DocumentInfo
+  status: ChangeStatus
+  decision: DecisionEntry | null
+  changes: (Omit<Change, 'fieldKey' | 'approvals'> & { approvals: DecisionEntry[] })[]
 }
 
 export interface ApprovedChange {
@@ -93,9 +89,10 @@ export async function getReview(id: string): Promise<ReviewDetail> {
 }
 
 // Only the decision and comment are sent. The server decides who the reviewer
-// and organisation are, from the session.
-export async function decideChange(id: string, decision: 'APPROVED' | 'REJECTED', comment: string): Promise<ReviewDetail> {
-  return (await api.patch(`/changes/${id}/decision`, { decision, comment: comment.trim() || undefined })).data.data
+// and organisation are, from the session, and applies the decision to every
+// change in the update. There is no way to decide a single change.
+export async function decideReview(id: string, decision: 'APPROVED' | 'REJECTED', comment: string): Promise<ReviewDetail> {
+  return (await api.patch(`/reviews/${id}/decision`, { decision, comment: comment.trim() || undefined })).data.data
 }
 
 // The server only ever returns APPROVED changes from the caller's organisation;

@@ -7,6 +7,7 @@ import { ComparisonSection } from '../components/ComparisonSection'
 import { DocumentHistory } from '../components/DocumentHistory'
 import { DocumentUpload } from '../components/DocumentUpload'
 import { projectRef } from '../components/ProjectTable'
+import { StatusBadge } from '../components/StatusBadge'
 import { Alert, Skeleton } from '../components/ui/feedback'
 import { PageHeader } from '../components/ui/PageHeader'
 import { useParams } from 'react-router-dom'
@@ -67,6 +68,7 @@ export function ProjectDetailPage() {
           <div className="flex flex-wrap items-center gap-2">
             <Badge>{projectRef(project.id)}</Badge>
             {project.latestVersion && <Badge tone="green">Latest v{project.latestVersion}</Badge>}
+            {project.reviewStatus && <StatusBadge status={project.reviewStatus} />}
             <Badge tone="blue">
               {project.documentCount} {project.documentCount === 1 ? 'version' : 'versions'}
             </Badge>
@@ -78,17 +80,17 @@ export function ProjectDetailPage() {
         {isDesigner ? (
           <div className="grid items-start gap-6 lg:grid-cols-5">
             <div className="lg:col-span-2">
-              <DocumentUpload projectId={project.id} onUploaded={() => void reload()} />
+              <DocumentUpload projectId={project.id} nextVersion={(project.latestVersion ?? 0) + 1} onUploaded={() => void reload()} />
             </div>
             <div className="lg:col-span-3">
-              <DocumentHistory documents={documents} />
+              <DocumentHistory documents={documents} onChanged={() => void reload()} />
             </div>
           </div>
         ) : (
           <DocumentHistory documents={documents} />
         )}
 
-        <ComparisonSection projectId={project.id} documents={documents} canCompare={isDesigner} />
+        <ComparisonSection projectId={project.id} documents={documents} canCompare={isDesigner} onChanged={() => void reload()} />
       </div>
     </>
   )

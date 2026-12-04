@@ -1,6 +1,6 @@
 # Project Change Desk
 
-Multi-tenant app where design teams upload project document versions and other departments review and act on the changes. This repository currently contains authentication and role-based access (Phase 1-2) **projects, document upload and versioning (Phase 3)** and **AI-powered version comparison (Phase 4)**. Approval, review and notifications come in later phases (see `CLAUDE.md`).
+Multi-tenant app where design teams upload project document versions, AI compares them, a reviewer approves or rejects each project update, and other departments see the approved changes and get in-app notifications. See `CLAUDE.md` for the full brief.
 
 ```
 frontend/   React + TypeScript + Tailwind + React Router (Vite)
@@ -65,7 +65,7 @@ Covers login for all four accounts, token validation (including forged and `alg:
 - `authenticate` middleware verifies the JWT, then **re-reads the user from the database**. Role and organisation always come from the server, so a disabled user or changed role takes effect immediately, and nothing the client sends is trusted.
 - `requireRole('REVIEWER')` middleware guards routes (403 otherwise). Example endpoints: `GET /api/dashboard/{designer|reviewer|marketing}`.
 - Every tenant-scoped query must filter by `req.auth.organisationId`, never by an ID from the request.
-- The React route guards (`ProtectedRoute`) are only for user experience. The dashboards include an **Access check** button that calls all three role endpoints so you can see 200 vs 403 live.
+- The React route guards (`ProtectedRoute`) are only for user experience.
 
 ## API
 
@@ -84,6 +84,7 @@ Covers login for all four accounts, token validation (including forged and `alg:
 | POST   | `/api/projects/:id/documents` | DESIGNER | multipart, field `file` (.txt/.pdf) |
 | GET    | `/api/projects/:id/documents` | DESIGNER, REVIEWER | version history, newest first |
 | GET    | `/api/documents/:id`       | DESIGNER, REVIEWER | metadata + extracted text |
+| DELETE | `/api/documents/:id`       | DESIGNER | remove a version uploaded by mistake; 409 once a comparison has used it |
 | GET    | `/api/health`              | –           |                                |
 
 Errors always look like `{ "error": { "code", "message" } }`; stack traces are never returned.
@@ -91,12 +92,15 @@ Errors always look like `{ "error": { "code", "message" } }`; stack traces are n
 
 ## Projects, documents and versioning
 
+**Staged upload.** Files are chosen first and only sent when you press **Submit**. The list shows `Will be v1`, `Will be v2`… for each file, and you can reorder or remove files before submitting; they are uploaded one after another in the order shown, so the version numbers match what you saw. If one file is refused, the earlier ones stay saved and the rest stay in the list. The **New project** form uses the same component, so a project can be created together with its first document(s); later versions are added from the project page.
+
+
 - Seeded: **Cedar Heights** (Alpha) and **Maple Court** (Beta). The exact sample documents from the brief are in `samples/`.
 - **Who can do what**: Designers create projects and upload. Designers and Reviewers read documents. Marketing sees project names only (approved changes arrive in a later phase).
 - **Tenant isolation**: every query includes `organisationId` taken from the access token. Another organisation's project or document returns **404**, identical to a missing one, so IDs cannot be probed. The database enforces it too: `documents` has a composite foreign key `(projectId, organisationId)` to `projects`.
 - **Upload validation** (server side): extension (.txt/.pdf), MIME type must match the extension, size limit (`MAX_UPLOAD_MB`, default 5), not empty, TXT must be valid UTF-8 text, PDF must be a real PDF with extractable text (scanned PDFs are rejected).
 - **Storage**: original bytes go through a `FileStorage` interface (`backend/src/storage`), implemented on local disk under `STORAGE_DIR` with random server-chosen keys and no-overwrite writes. The database keeps metadata, a SHA-256 checksum and the extracted text. To move to S3 or Azure Blob, implement the interface.
-- **Versioning**: the server assigns numbers inside a transaction that locks the project row, with a unique `(projectId, versionNumber)` constraint as the safety net. Rows are insert-only, so a version is never overwritten.
+- **Versioning**: the server assigns numbers inside a transaction that locks the project row, with a unique `(projectId, versionNumber)` constraint as the safety net. Rows are never updated, so a version is never overwritten. A version uploaded by mistake can be **removed** (`DELETE /api/documents/:id`, Designer only) until a comparison has used it: a compared version is part of the review record, so the server answers `409 DOCUMENT_IN_USE`. A FAILED comparison produced nothing, so it is cleared together with the document. Removing the newest version frees its number; removing an older one leaves a gap (v1, v3), because numbers always continue from the highest remaining one.
 
 ### Manual walkthrough
 
@@ -163,33 +167,33 @@ Validation: both documents must exist in the caller's organisation (otherwise 40
 
 A Reviewer works through the changes a comparison produced and approves or rejects each one. Only `APPROVED` changes are eligible for the approved-change feed.
 
-- **Reviewer screens**: `/reviewer` is an overview (awaiting count, recent decisions). `/reviewer/reviews` is the queue: Pending / Approved / Rejected tabs with counts, filters for project, department and comparison date, and a table of project, field, old → new, department, comparison date and status. Each row opens the change page (`/reviewer/reviews/:id`) with both document versions, old and new values, evidence from each version, the AI impact analysis (marked *inferred* / confidence / uncertainty), the decision form and the decision history.
-- **Approve**: optional comment, inline confirmation. **Reject**: a comment is **required** (checked in the UI and again on the server), inline confirmation. Decisions are final.
+- **Reviewer screens**: `/reviewer` is an overview (awaiting count, recent decisions). `/reviewer/reviews` is the queue: Pending / Approved / Rejected tabs with counts, filters for project, department and comparison date, and a table of project, field, old → new, department, comparison date and status. Each row is one **project update** (a comparison, e.g. `Cedar Heights v1 → v2`) with its change count and departments. A row opens the review page (`/reviewer/reviews/:comparisonId`), which shows every change in that update: both document versions, old and new values, evidence from each version, the AI impact analysis (marked *inferred* / confidence / uncertainty), one decision form and the decision history.
+- **Whole-update decisions, no partial approval.** A reviewer approves or rejects the entire update; every change in it gets the same decision. There is no per-change decision endpoint at all (`PATCH /api/changes/:id/decision` no longer exists), so an API call cannot approve part of an update.
+- **Approve**: optional comment, confirmation dialog. **Reject**: a comment is **required** (checked in the UI and again on the server), confirmation dialog. Decisions are final.
 - **Designers** see the real status of each change on their comparison view, including who decided, when, and the rejection reason, but have no approval controls.
 
 **How a decision is made safely** (`backend/src/services/review.service.ts`):
 
 1. Role: `requireRole('REVIEWER')` on the route. Designer and Marketing get 403.
-2. Ownership: the change is loaded with `{ id, organisationId }` where the organisation comes from the session. Another organisation's change returns **404**, identical to a missing one, on detail, history and decision.
+2. Ownership: the comparison is loaded with `{ id, organisationId }` where the organisation comes from the session. Another organisation's update returns **404**, identical to a missing one, on detail and decision.
 3. Inputs: the body is parsed by zod and only `decision` and `comment` are read. A `reviewerId`, `organisationId` or `status` sent by the client is ignored; the reviewer is always `req.auth.userId`.
-4. One transaction: `updateMany({ where: { id, organisationId, status: 'PENDING' } })` must change exactly one row (compare-and-set), then the `approvals` row is inserted. If two decisions race, one wins and the other gets `409 ALREADY_DECIDED`. The audit row exists if and only if the status changed.
+4. One transaction: `updateMany({ where: { id in pending ids, organisationId, status: 'PENDING' } })` must change **every** pending change of the update (compare-and-set), then one `approvals` row per change is inserted, then notifications are created. If two decisions race, one wins and the other gets `409 ALREADY_DECIDED`; if any step fails, the whole decision rolls back and no change is touched. A mixed result is impossible.
 5. Database backstops: `approvals.changeId` is **unique** (one decision per change) and a composite foreign key `(changeId, organisationId)` makes it impossible to store an approval under a different organisation than its change.
 
-**Decision history**: the `approvals` table is insert-only (change id, organisation id, reviewer id, decision, comment, timestamp). Nothing edits or deletes rows, and the UI has no such control. Reopening or reversing a decision is deliberately **not implemented**; it would need the unique constraint relaxed and a policy for who may do it.
+**Decision history**: the `approvals` table is insert-only (change id, organisation id, reviewer id, decision, comment, timestamp), one row per change, all written together with the same reviewer, decision and comment. Nothing edits or deletes rows, and the UI has no such control. Reopening or reversing a decision is deliberately **not implemented**; it would need the unique constraint relaxed and a policy for who may do it.
 
 **Self-review rule**: a Reviewer cannot decide a change from a comparison they started themselves (`403`). Today roles are exclusive (Designers compare, Reviewers review), so this cannot trigger through the UI. It protects against a future role change or a user holding two roles, and is tested by creating a comparison owned by the reviewer. The trade-off: in a one-person organisation a combined designer/reviewer could never approve their own work. That is the point of a four-eyes rule, but make it a per-organisation setting if a client needs otherwise.
 
 | Method | Path                         | Roles                       | Notes                                                    |
 | ------ | ---------------------------- | --------------------------- | -------------------------------------------------------- |
-| GET    | `/api/reviews`               | REVIEWER                    | `?status=PENDING\|APPROVED\|REJECTED&projectId&department&from&to`; returns `{ items, counts }` |
-| GET    | `/api/reviews/:id`           | REVIEWER                    | full detail with project, versions and history           |
-| PATCH  | `/api/changes/:id/decision`  | REVIEWER                    | `{ decision: "APPROVED" \| "REJECTED", comment? }`; 409 if already decided |
-| GET    | `/api/changes/:id/history`   | REVIEWER, DESIGNER          | decisions for one change                                 |
+| GET    | `/api/reviews`               | REVIEWER                    | one row per update: `?status=PENDING\|APPROVED\|REJECTED&projectId&department&from&to`; returns `{ items, counts }` |
+| GET    | `/api/reviews/:id`           | REVIEWER                    | the update (`:id` = comparison id) with all its changes, versions and the decision |
+| PATCH  | `/api/reviews/:id/decision`  | REVIEWER                    | `{ decision: "APPROVED" \| "REJECTED", comment? }` applies to the whole update; 409 if already decided |
 | GET    | `/api/changes/approved`      | any role                    | approved changes only (status fixed in code); `?projectId&department&changeType=CHANGED\|ADDED\|REMOVED&from&to` (dates = approval date) |
 
 The list endpoint is `GET /api/reviews?status=PENDING` rather than a separate `/reviews/pending`, so one route serves all three tabs.
 
-**Manual walkthrough**: as `designer@alpha.test` upload both Cedar Heights files from `samples/` and compare them; sign in as `reviewer@alpha.test`, open the three pending changes, approve one and reject another (the comment box must be filled); check the decision history; sign back in as the Designer to see the statuses; as `reviewer@beta.test` the Alpha changes are not found, and a Designer or Marketing token calling `PATCH /api/changes/:id/decision` gets 403.
+**Manual walkthrough**: as `designer@alpha.test` create a project with `samples/cedar-heights-v1.txt` then `samples/cedar-heights-v2.txt` (or upload them on the project page) and compare them; sign in as `reviewer@alpha.test`, open the pending update, and approve or reject all three changes at once (a rejection needs a comment); sign back in as the Designer to see the status and the notification; as `reviewer@beta.test` the Alpha update is not found, and a Designer or Marketing token calling `PATCH /api/reviews/:id/decision` gets 403.
 
 ## Marketing feed and notifications (Phase 6)
 
@@ -197,11 +201,12 @@ The list endpoint is `GET /api/reviews?status=PENDING` rather than a separate `/
 
 **Notification workflow** (`backend/src/services/notification.service.ts`):
 
-1. A Reviewer approves a change. Inside the **same transaction** as the status update and the approval row, `notifyApproval` finds active users of that organisation whose role covers the change's department and inserts one notification each.
+1. A Reviewer approves or rejects an update. Inside the **same transaction** as the status update and the approval row, `notifyApproval` finds active users of that organisation whose role covers the change's department and inserts one notification each.
 2. If anything in that transaction fails, the approval and its notifications roll back together.
 3. **Idempotent**: `notifications` is unique on `(userId, changeId)` and rows are inserted with `createMany({ skipDuplicates: true })`, so a repeat call creates nothing.
 4. **Tenant-safe in the database**: composite foreign keys `(userId, organisationId)` and `(changeId, organisationId)` make it impossible to store a notification linking a user and a change from different organisations.
-5. Rejections create no notifications.
+5. The **designer who started the comparison** is also told, for approvals *and* rejections: one notification per decision (not one per change), naming the version pair, the change count, the reviewer and, for a rejection, the reason. It is anchored to the update's first change because every notification points at a change; the unique `(userId, changeId)` keeps it idempotent. The designer is looked up inside the comparison's own organisation.
+6. Marketing is told only about **approved** changes; a rejection notifies Marketing nobody.
 
 **Who is notified** (`DEPARTMENT_ROLES`): `MARKETING` and `SALES` changes notify Marketing users (one role covers both teams). `OPERATIONS` and unclear departments notify nobody because there is no matching role yet; they still appear in the approved feed. The schema stores a single `affectedDepartment` per change; supporting several would need a `change_departments` join table.
 
@@ -214,7 +219,9 @@ The list endpoint is `GET /api/reviews?status=PENDING` rather than a separate `/
 | PATCH  | `/api/notifications/read-all`  | any role | marks only the caller's own                        |
 | GET    | `/api/dashboard/designer`      | DESIGNER | now returns real activity (counts, recent uploads, comparisons needing attention) |
 
-Marketing cannot call `GET /api/reviews` or `PATCH /api/changes/:id/decision` (403), and another user's notification returns 404, even inside the same organisation.
+Marketing cannot call `GET /api/reviews`, `PATCH /api/reviews/:id/decision` or `DELETE /api/documents/:id` (403), and another user's notification returns 404, even inside the same organisation.
+
+**Project review status.** Each project in the Projects table and in *Recently updated projects* shows `Pending review`, `Approved`, `Rejected`, or `Not compared yet`. It is calculated by the server from the project's newest finished comparison (`reviewStatus` on `/api/projects`); nothing is stored twice.
 
 ## Interface and design system
 
@@ -227,7 +234,9 @@ Frontend and backend can be separate services. If they live on different sites s
 ## Known limitations (current phase)
 
 - No password reset or self-service signup (users are seeded).
-- Only Marketing users receive notifications today. The bell and page exist for every role, but Designers and Reviewers are never notified, and there is no Operations role, so Operations changes notify nobody.
+- Marketing users and the designer who started a comparison receive notifications. Reviewers are not told when a new update is waiting, and there is no Operations role, so Operations changes notify nobody.
+- A reviewer cannot approve part of an update: if one change is wrong the whole update is rejected and the designer uploads a corrected version.
+- A document version that has been compared cannot be removed.
 - A change has a single affected department.
 - Notifications refresh by polling (60 s), not push.
 - There is no settings or profile page.

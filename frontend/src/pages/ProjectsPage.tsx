@@ -1,8 +1,9 @@
 import { Plus, Search } from 'lucide-react'
 import { useEffect, useMemo, useState, type FormEvent } from 'react'
 import { errorMessage } from '../api/client'
-import { createProject, listProjects, type Project } from '../api/projects'
+import { createProject, getProject, listProjects, uploadDocument, type Project } from '../api/projects'
 import { useAuth } from '../auth/AuthContext'
+import { FileStager } from '../components/FileStager'
 import { ProjectTable } from '../components/ProjectTable'
 import { Button } from '../components/ui/Button'
 import { Alert } from '../components/ui/feedback'
@@ -50,10 +51,11 @@ export function ProjectsPage() {
         {creating && (
           <NewProjectForm
             onCancel={() => setCreating(false)}
-            onCreated={(p) => {
+            onCreated={(p, uploaded, failed) => {
               setProjects((prev) => [...(prev ?? []), p].sort((a, b) => a.name.localeCompare(b.name)))
               setCreating(false)
-              notify('success', `Project “${p.name}” created.`)
+              if (failed) notify('error', `Project “${p.name}” was created, but an upload stopped: ${failed}. Add the remaining files from the project page.`)
+              else notify('success', uploaded ? `Project “${p.name}” created with ${uploaded} ${uploaded === 1 ? 'document' : 'documents'}.` : `Project “${p.name}” created.`)
             }}
           />
         )}
@@ -90,11 +92,15 @@ export function ProjectsPage() {
   )
 }
 
-function NewProjectForm({ onCreated, onCancel }: { onCreated: (p: Project) => void; onCancel: () => void }) {
+// Create a project and, optionally, its first document(s) in one step. The files
+// are only staged here; nothing is uploaded until "Create project" is pressed.
+function NewProjectForm({ onCreated, onCancel }: { onCreated: (p: Project, uploaded: number, failed: string | null) => void; onCancel: () => void }) {
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [files, setFiles] = useState<File[]>([])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const [step, setStep] = useState<string | null>(null)
 
   async function submit(e: FormEvent) {
     e.preventDefault()
@@ -102,30 +108,57 @@ function NewProjectForm({ onCreated, onCancel }: { onCreated: (p: Project) => vo
     if (name.trim().length < 2) return setError('Give the project a name of at least 2 characters.')
     setBusy(true)
     try {
-      onCreated(await createProject({ name: name.trim(), description: description.trim() || undefined }))
+      setStep('Creating project…')
+      let project = await createProject({ name: name.trim(), description: description.trim() || undefined })
+      // The project now exists. Upload the staged files in order; if one is
+      // refused, keep the project and report which file stopped the upload.
+      let uploaded = 0
+      let failed: string | null = null
+      for (const file of files) {
+        setStep(`Uploading ${file.name} (${uploaded + 1} of ${files.length})…`)
+        try {
+          await uploadDocument(project.id, file)
+          uploaded += 1
+        } catch (err) {
+          failed = `${file.name}: ${errorMessage(err, 'upload failed')}`
+          break
+        }
+      }
+      if (uploaded > 0) project = await getProject(project.id).catch(() => project)
+      onCreated(project, uploaded, failed)
     } catch (err) {
       setError(errorMessage(err, 'Could not create the project'))
     } finally {
       setBusy(false)
+      setStep(null)
     }
   }
 
   return (
-    <Section title="New project">
+    <Section title="New project" description="Add the first version of the brief now, or upload it later from the project page.">
       <form onSubmit={submit} noValidate className="grid gap-4 sm:grid-cols-2">
         <Field label="Project name" error={error}>
-          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder="e.g. Cedar Heights" autoFocus />
+          <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={100} placeholder="e.g. Cedar Heights" autoFocus disabled={busy} />
         </Field>
         <Field label="Description (optional)">
-          <Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1000} placeholder="A short description" />
+          <Input value={description} onChange={(e) => setDescription(e.target.value)} maxLength={1000} placeholder="A short description" disabled={busy} />
         </Field>
-        <div className="flex gap-2 sm:col-span-2">
+        <div className="sm:col-span-2">
+          <p className="mb-1.5 text-sm font-medium text-ink">Documents (optional)</p>
+          <FileStager files={files} onChange={setFiles} startVersion={1} disabled={busy} />
+        </div>
+        <div className="flex flex-wrap items-center gap-2 sm:col-span-2">
           <Button type="submit" loading={busy}>
-            Create project
+            {files.length ? `Create project and upload ${files.length === 1 ? 'file' : `${files.length} files`}` : 'Create project'}
           </Button>
           <Button variant="secondary" onClick={onCancel} disabled={busy}>
             Cancel
           </Button>
+          {step && (
+            <span role="status" className="text-xs text-muted">
+              {step}
+            </span>
+          )}
         </div>
       </form>
     </Section>

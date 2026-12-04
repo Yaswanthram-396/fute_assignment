@@ -3,7 +3,8 @@ import { z } from 'zod';
 import { AppError, forbidden, notFound } from '../lib/errors';
 import { prisma } from '../lib/prisma';
 import { DEPARTMENTS } from './ai/types';
-import { notifyApproval } from './notification.service';
+import { notifyApproval, notifyDecision } from './notification.service';
+import { rollupStatus } from './reviewStatus';
 
 // ---------------------------------------------------------------------------
 // Input schemas
@@ -37,7 +38,7 @@ export const decisionSchema = z
   })
   .superRefine((v, ctx) => {
     if (v.decision === 'REJECTED' && !v.comment) {
-      ctx.addIssue({ code: 'custom', path: ['comment'], message: 'A comment is required when rejecting a change' });
+      ctx.addIssue({ code: 'custom', path: ['comment'], message: 'A comment is required when rejecting an update' });
     }
   });
 
@@ -49,6 +50,9 @@ const dateRange = (from?: string, to?: string) =>
 
 // ---------------------------------------------------------------------------
 // Selects and mappers
+//
+// A reviewer works on a whole comparison (one project update), never on a
+// single change, so these describe that unit.
 // ---------------------------------------------------------------------------
 
 const decisionSelect = {
@@ -59,44 +63,7 @@ const decisionSelect = {
   reviewer: { select: { id: true, name: true } },
 } as const;
 
-const listSelect = {
-  id: true,
-  fieldName: true,
-  changeType: true,
-  oldValue: true,
-  newValue: true,
-  affectedDepartment: true,
-  confidence: true,
-  impactInferred: true,
-  status: true,
-  comparison: {
-    select: {
-      id: true,
-      createdAt: true,
-      project: { select: { id: true, name: true } },
-      oldDocument: { select: { versionNumber: true } },
-      newDocument: { select: { versionNumber: true } },
-    },
-  },
-  approvals: { select: decisionSelect, orderBy: { createdAt: 'desc' }, take: 1 },
-} satisfies Prisma.ChangeSelect;
-
-type ListRow = Prisma.ChangeGetPayload<{ select: typeof listSelect }>;
-
-function toListItem(row: ListRow) {
-  const { comparison, approvals, ...change } = row;
-  return {
-    ...change,
-    project: comparison.project,
-    comparisonId: comparison.id,
-    comparisonDate: comparison.createdAt,
-    oldVersion: comparison.oldDocument.versionNumber,
-    newVersion: comparison.newDocument.versionNumber,
-    decision: approvals[0] ?? null,
-  };
-}
-
-const detailSelect = {
+const reviewChangeSelect = {
   id: true,
   fieldName: true,
   changeType: true,
@@ -112,7 +79,68 @@ const detailSelect = {
   uncertaintyNote: true,
   status: true,
   createdAt: true,
-  comparison: {
+  approvals: { select: decisionSelect, take: 1 },
+} satisfies Prisma.ChangeSelect;
+
+const listSelect = {
+  id: true,
+  createdAt: true,
+  createdBy: { select: { id: true, name: true } },
+  project: { select: { id: true, name: true } },
+  oldDocument: { select: { versionNumber: true } },
+  newDocument: { select: { versionNumber: true } },
+  changes: { select: { status: true, affectedDepartment: true, approvals: { select: decisionSelect, take: 1 } } },
+} satisfies Prisma.ComparisonSelect;
+
+type ListRow = Prisma.ComparisonGetPayload<{ select: typeof listSelect }>;
+
+function toListItem(row: ListRow) {
+  const { changes, oldDocument, newDocument, ...cmp } = row;
+  return {
+    ...cmp,
+    oldVersion: oldDocument.versionNumber,
+    newVersion: newDocument.versionNumber,
+    changeCount: changes.length,
+    departments: [...new Set(changes.map((c) => c.affectedDepartment))],
+    status: rollupStatus(changes.map((c) => c.status)),
+    // Every change in a comparison gets the same decision, so any one will do.
+    decision: changes.find((c) => c.approvals[0])?.approvals[0] ?? null,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Queries. Every one of them starts from organisationId taken from the session.
+// ---------------------------------------------------------------------------
+
+const MAX_ROWS = 200;
+
+// One row per comparison that produced at least one change.
+export async function listReviews(organisationId: string, rawFilters: unknown) {
+  const f = reviewFilterSchema.parse(rawFilters);
+  const range = dateRange(f.from, f.to);
+  const rows = await prisma.comparison.findMany({
+    where: {
+      organisationId,
+      status: 'COMPLETED',
+      changes: { some: f.department ? { affectedDepartment: f.department } : {} },
+      ...(f.projectId && { projectId: f.projectId }),
+      ...(range && { createdAt: range }),
+    },
+    select: listSelect,
+    orderBy: { createdAt: 'desc' },
+    take: MAX_ROWS * 2,
+  });
+
+  const items = rows.map(toListItem);
+  // Tab counts respect the project/department/date filters but not the status.
+  const counts = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
+  for (const i of items) counts[i.status] += 1;
+  return { items: items.filter((i) => i.status === f.status).slice(0, MAX_ROWS), counts };
+}
+
+export async function getReview(organisationId: string, comparisonId: string) {
+  const row = await prisma.comparison.findFirst({
+    where: { id: comparisonId, organisationId, status: 'COMPLETED', changes: { some: {} } },
     select: {
       id: true,
       createdAt: true,
@@ -120,70 +148,15 @@ const detailSelect = {
       project: { select: { id: true, name: true, description: true } },
       oldDocument: { select: { id: true, versionNumber: true, fileName: true, createdAt: true } },
       newDocument: { select: { id: true, versionNumber: true, fileName: true, createdAt: true } },
+      changes: { select: reviewChangeSelect, orderBy: { position: 'asc' } },
     },
-  },
-  approvals: { select: decisionSelect, orderBy: { createdAt: 'asc' } },
-} satisfies Prisma.ChangeSelect;
-
-function toDetail(row: Prisma.ChangeGetPayload<{ select: typeof detailSelect }>) {
-  const { comparison, approvals, ...change } = row;
-  const { project, ...cmp } = comparison;
-  return { ...change, project, comparison: cmp, history: approvals };
-}
-
-// ---------------------------------------------------------------------------
-// Queries. Every one of them starts from organisationId taken from the session.
-// ---------------------------------------------------------------------------
-
-function baseWhere(
-  organisationId: string,
-  f: { projectId?: string; department?: (typeof DEPARTMENTS)[number]; from?: string; to?: string },
-): Prisma.ChangeWhereInput {
-  return {
-    organisationId,
-    ...(f.department && { affectedDepartment: f.department }),
-    comparison: {
-      ...(f.projectId && { projectId: f.projectId }),
-      ...(dateRange(f.from, f.to) && { createdAt: dateRange(f.from, f.to) }),
-    },
-  };
-}
-
-const MAX_ROWS = 200;
-
-export async function listReviews(organisationId: string, rawFilters: unknown) {
-  const f = reviewFilterSchema.parse(rawFilters);
-  const where = baseWhere(organisationId, f);
-
-  const [rows, grouped] = await Promise.all([
-    prisma.change.findMany({
-      where: { ...where, status: f.status },
-      select: listSelect,
-      orderBy: [{ comparison: { createdAt: 'desc' } }, { position: 'asc' }],
-      take: MAX_ROWS,
-    }),
-    // Tab counts respect the project/department/date filters but not the status.
-    prisma.change.groupBy({ by: ['status'], where, _count: { _all: true } }),
-  ]);
-
-  const counts = { PENDING: 0, APPROVED: 0, REJECTED: 0 };
-  for (const g of grouped) counts[g.status] = g._count._all;
-  return { items: rows.map(toListItem), counts };
-}
-
-export async function getReview(organisationId: string, id: string) {
-  const row = await prisma.change.findFirst({ where: { id, organisationId }, select: detailSelect });
-  if (!row) throw notFound('Change not found');
-  return toDetail(row);
-}
-
-export async function getHistory(organisationId: string, id: string) {
-  const row = await prisma.change.findFirst({
-    where: { id, organisationId },
-    select: { id: true, status: true, approvals: { select: decisionSelect, orderBy: { createdAt: 'asc' } } },
   });
-  if (!row) throw notFound('Change not found');
-  return { changeId: row.id, status: row.status, history: row.approvals };
+  if (!row) throw notFound('Review not found');
+  return {
+    ...row,
+    status: rollupStatus(row.changes.map((c) => c.status)),
+    decision: row.changes.find((c) => c.approvals[0])?.approvals[0] ?? null,
+  };
 }
 
 // The approved-change feed. The status filter is fixed in code, not a parameter,
@@ -202,31 +175,27 @@ export async function listApproved(organisationId: string, rawFilters: unknown) 
       ...(f.projectId && { comparison: { projectId: f.projectId } }),
       ...(approvedAt && { approvals: { some: { decision: 'APPROVED', createdAt: approvedAt } } }),
     },
-    select: detailSelect,
+    select: {
+      ...reviewChangeSelect,
+      comparison: {
+        select: {
+          project: { select: { id: true, name: true, description: true } },
+          oldDocument: { select: { versionNumber: true } },
+          newDocument: { select: { versionNumber: true } },
+        },
+      },
+    },
     take: MAX_ROWS * 2,
   });
 
   return rows
-    .map((r) => {
-      const d = toDetail(r);
-      const approval = d.history[0];
+    .map(({ comparison, approvals, createdAt: _createdAt, status: _status, ...c }) => {
+      const approval = approvals[0];
       return {
-        id: d.id,
-        fieldName: d.fieldName,
-        changeType: d.changeType,
-        oldValue: d.oldValue,
-        newValue: d.newValue,
-        oldEvidence: d.oldEvidence,
-        newEvidence: d.newEvidence,
-        affectedDepartment: d.affectedDepartment,
-        businessImpact: d.businessImpact,
-        suggestedAction: d.suggestedAction,
-        impactInferred: d.impactInferred,
-        confidence: d.confidence,
-        uncertaintyNote: d.uncertaintyNote,
-        project: d.project,
-        oldVersion: d.comparison.oldDocument.versionNumber,
-        newVersion: d.comparison.newDocument.versionNumber,
+        ...c,
+        project: comparison.project,
+        oldVersion: comparison.oldDocument.versionNumber,
+        newVersion: comparison.newDocument.versionNumber,
         approvedAt: approval?.createdAt ?? null,
         approvedBy: approval?.reviewer ?? null,
         reviewerComment: approval?.comment ?? null,
@@ -240,59 +209,78 @@ export async function listApproved(organisationId: string, rawFilters: unknown) 
 // The decision
 // ---------------------------------------------------------------------------
 
-export async function decide(auth: { organisationId: string; userId: string }, changeId: string, body: unknown) {
+// One decision covers every pending change of the comparison. There is no
+// per-change decision anywhere in the API, so a partial approval is impossible.
+export async function decideComparison(auth: { organisationId: string; userId: string }, comparisonId: string, body: unknown) {
   const input = decisionSchema.parse(body);
 
   // Ownership comes from the database, scoped to the session's organisation.
-  const change = await prisma.change.findFirst({
-    where: { id: changeId, organisationId: auth.organisationId },
+  const comparison = await prisma.comparison.findFirst({
+    where: { id: comparisonId, organisationId: auth.organisationId, status: 'COMPLETED' },
     select: {
-      id: true,
-      organisationId: true,
-      status: true,
-      affectedDepartment: true,
-      fieldName: true,
-      oldValue: true,
-      newValue: true,
-      comparison: { select: { createdById: true, project: { select: { name: true } } } },
+      createdById: true,
+      project: { select: { name: true } },
+      oldDocument: { select: { versionNumber: true } },
+      newDocument: { select: { versionNumber: true } },
+      changes: {
+        orderBy: { position: 'asc' },
+        select: { id: true, organisationId: true, status: true, affectedDepartment: true, fieldName: true, oldValue: true, newValue: true },
+      },
     },
   });
-  if (!change) throw notFound('Change not found');
+  if (!comparison || comparison.changes.length === 0) throw notFound('Review not found');
 
-  if (change.status !== 'PENDING') {
-    throw new AppError(409, 'ALREADY_DECIDED', `This change has already been ${change.status.toLowerCase()} and cannot be decided again.`);
+  const pending = comparison.changes.filter((c) => c.status === 'PENDING');
+  if (pending.length === 0) {
+    throw new AppError(409, 'ALREADY_DECIDED', 'This update has already been decided and cannot be decided again.');
   }
   // Four-eyes rule: whoever generated the proposal cannot approve their own work.
-  if (change.comparison.createdById === auth.userId) {
-    throw forbidden('You cannot review a change from a comparison you started yourself.');
+  if (comparison.createdById === auth.userId) {
+    throw forbidden('You cannot review an update from a comparison you started yourself.');
   }
 
+  const reviewer = await prisma.user.findUniqueOrThrow({ where: { id: auth.userId }, select: { name: true } });
+  const pendingIds = pending.map((c) => c.id);
+
   await prisma.$transaction(async (tx) => {
-    // Compare-and-set: the status only flips if it is still PENDING. If two
-    // reviewers (or two clicks) race, exactly one update matches a row.
+    // Compare-and-set over the whole set: every change must still be PENDING.
+    // If two reviewers (or two clicks) race, the loser matches fewer rows and
+    // the transaction rolls back.
     const updated = await tx.change.updateMany({
-      where: { id: changeId, organisationId: auth.organisationId, status: 'PENDING' },
+      where: { id: { in: pendingIds }, organisationId: auth.organisationId, comparisonId, status: 'PENDING' },
       data: { status: input.decision },
     });
-    if (updated.count !== 1) {
-      throw new AppError(409, 'ALREADY_DECIDED', 'This change was decided by someone else a moment ago.');
+    if (updated.count !== pendingIds.length) {
+      throw new AppError(409, 'ALREADY_DECIDED', 'This update was decided by someone else a moment ago.');
     }
-    // Same transaction: the audit row exists if and only if the status changed.
-    await tx.approval.create({
-      data: {
+    // Same transaction: one audit row per change, all or nothing.
+    await tx.approval.createMany({
+      data: pendingIds.map((changeId) => ({
         organisationId: auth.organisationId,
         changeId,
         reviewerId: auth.userId,
         decision: input.decision,
         comment: input.comment ?? null,
-      },
+      })),
     });
-    // Same transaction again: either the change is approved AND the relevant
-    // users are notified, or neither happens. Rejections notify nobody.
+    // Same transaction again. Departments are told only about approved changes;
+    // the designer who started the comparison hears about either outcome.
     if (input.decision === 'APPROVED') {
-      await notifyApproval(tx, { ...change, projectName: change.comparison.project.name });
+      for (const c of pending) await notifyApproval(tx, { ...c, projectName: comparison.project.name });
     }
+    await notifyDecision(tx, {
+      organisationId: auth.organisationId,
+      designerId: comparison.createdById,
+      anchorChangeId: pendingIds[0],
+      projectName: comparison.project.name,
+      oldVersion: comparison.oldDocument.versionNumber,
+      newVersion: comparison.newDocument.versionNumber,
+      decision: input.decision,
+      reviewerName: reviewer.name,
+      comment: input.comment,
+      changeCount: pendingIds.length,
+    });
   });
 
-  return getReview(auth.organisationId, changeId);
+  return getReview(auth.organisationId, comparisonId);
 }

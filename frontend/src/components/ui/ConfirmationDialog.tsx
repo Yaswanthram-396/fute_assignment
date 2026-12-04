@@ -1,4 +1,4 @@
-import { useEffect, useRef, type ReactNode } from 'react'
+import { useEffect, useId, useRef, type ReactNode } from 'react'
 import { Button } from './Button'
 
 // Built on the native <dialog>: the browser traps focus inside it, closes it on
@@ -23,6 +23,7 @@ export function ConfirmationDialog({
   onCancel: () => void
 }) {
   const ref = useRef<HTMLDialogElement>(null)
+  const titleId = useId() // several dialogs can exist on one page
 
   useEffect(() => {
     const dialog = ref.current
@@ -34,7 +35,7 @@ export function ConfirmationDialog({
   return (
     <dialog
       ref={ref}
-      aria-labelledby="confirm-title"
+      aria-labelledby={titleId}
       onCancel={(e) => {
         e.preventDefault() // let React state decide, so Escape and Cancel behave the same
         if (!loading) onCancel()
@@ -46,7 +47,7 @@ export function ConfirmationDialog({
       className="m-auto w-[calc(100%-2rem)] max-w-md rounded-xl border border-line bg-surface p-0 text-ink shadow-pop"
     >
       <div className="p-6">
-        <h2 id="confirm-title" className="text-base font-semibold">
+        <h2 id={titleId} className="text-base font-semibold">
           {title}
         </h2>
         <div className="mt-2 text-sm text-muted">{children}</div>

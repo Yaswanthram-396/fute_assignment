@@ -44,6 +44,43 @@ export async function notifyApproval(
   return created.count;
 }
 
+// Tells the designer who started a comparison how the reviewer decided it.
+// One notification per decision, not one per change: it is anchored to the first
+// change of the comparison (notifications need a change to point at), and the
+// unique (userId, changeId) makes it safe to repeat. The designer is looked up in
+// the comparison's own organisation, so the recipient can never be a stranger.
+export async function notifyDecision(
+  tx: Tx,
+  d: {
+    organisationId: string;
+    designerId: string;
+    anchorChangeId: string;
+    projectName: string;
+    oldVersion: number;
+    newVersion: number;
+    decision: 'APPROVED' | 'REJECTED';
+    reviewerName: string;
+    comment?: string;
+    changeCount: number;
+  },
+) {
+  const designer = await tx.user.findFirst({
+    where: { id: d.designerId, organisationId: d.organisationId, isActive: true },
+    select: { id: true },
+  });
+  if (!designer) return 0;
+
+  const verb = d.decision === 'APPROVED' ? 'approved' : 'rejected';
+  const changes = `${d.changeCount} ${d.changeCount === 1 ? 'change' : 'changes'}`;
+  const reason = d.decision === 'REJECTED' && d.comment ? ` Reason: ${d.comment}` : '';
+  const message = `${d.projectName}: your update v${d.oldVersion} → v${d.newVersion} (${changes}) was ${verb} by ${d.reviewerName}.${reason}`;
+  const created = await tx.notification.createMany({
+    data: [{ organisationId: d.organisationId, userId: designer.id, changeId: d.anchorChangeId, message }],
+    skipDuplicates: true,
+  });
+  return created.count;
+}
+
 // ---------------------------------------------------------------------------
 // Reading and marking as read. Everything is scoped to the signed-in user AND
 // their organisation, taken from the session. Someone else's notification is

@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { z } from 'zod';
 import { AppError, notFound } from '../lib/errors';
 import { prisma } from '../lib/prisma';
+import { rollupStatus } from './reviewStatus';
 
 export const createProjectSchema = z.object({
   name: z.string().trim().min(2, 'Name must be at least 2 characters').max(100),
@@ -23,17 +24,28 @@ const projectSelect = {
   _count: { select: { documents: true } },
   // Newest document = latest version. Its upload time is the project's "last updated".
   documents: { select: { versionNumber: true, createdAt: true }, orderBy: { versionNumber: 'desc' }, take: 1 },
+  // The newest finished comparison decides the project's review status.
+  comparisons: {
+    where: { status: 'COMPLETED' },
+    orderBy: { createdAt: 'desc' },
+    take: 1,
+    select: { changes: { select: { status: true } } },
+  },
 } as const;
 
 type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectSelect }>;
 
 function toDto(p: ProjectRow) {
-  const { _count, documents, ...rest } = p;
+  const { _count, documents, comparisons, ...rest } = p;
+  const latestChanges = comparisons[0]?.changes ?? [];
   return {
     ...rest,
     documentCount: _count.documents,
     latestVersion: documents[0]?.versionNumber ?? null,
     lastUpdated: documents[0]?.createdAt ?? p.createdAt,
+    // PENDING / APPROVED / REJECTED for the latest comparison; null if the
+    // project has not been compared yet or its last comparison found no changes.
+    reviewStatus: latestChanges.length ? rollupStatus(latestChanges.map((c) => c.status)) : null,
   };
 }
 

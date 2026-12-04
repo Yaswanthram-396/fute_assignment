@@ -4,7 +4,6 @@ import { HomeRedirect, ProtectedRoute } from './auth/ProtectedRoute'
 import { Layout } from './components/Layout'
 import { ToastProvider } from './components/ui/Toast'
 import { ApprovedChangesPage } from './pages/ApprovedChangesPage'
-import { ChangeReviewPage } from './pages/ChangeReviewPage'
 import { DesignerDashboard } from './pages/DesignerDashboard'
 import { ForbiddenPage } from './pages/ForbiddenPage'
 import { LoginPage } from './pages/LoginPage'
@@ -13,6 +12,7 @@ import { NotificationsPage } from './pages/NotificationsPage'
 import { ProjectDetailPage } from './pages/ProjectDetailPage'
 import { ProjectsPage } from './pages/ProjectsPage'
 import { ReviewerDashboard } from './pages/ReviewerDashboard'
+import { ReviewDetailPage } from './pages/ReviewDetailPage'
 import { ReviewQueuePage } from './pages/ReviewQueuePage'
 
 // Route guards are for user experience only. The API enforces every permission.
@@ -36,7 +36,7 @@ export default function App() {
               <Route element={<ProtectedRoute roles={['REVIEWER']} />}>
                 <Route path="/reviewer" element={<ReviewerDashboard />} />
                 <Route path="/reviewer/reviews" element={<ReviewQueuePage />} />
-                <Route path="/reviewer/reviews/:changeId" element={<ChangeReviewPage />} />
+                <Route path="/reviewer/reviews/:reviewId" element={<ReviewDetailPage />} />
               </Route>
 
               <Route element={<ProtectedRoute roles={['MARKETING']} />}>

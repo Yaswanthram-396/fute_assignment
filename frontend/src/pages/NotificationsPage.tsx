@@ -23,7 +23,7 @@ export function NotificationsPage() {
     <>
       <PageHeader
         title="Notifications"
-        description="You're told here when a change that affects your team is approved."
+        description="You're told here when a change that affects your team is approved, or when a reviewer decides your update."
         actions={
           <Button variant="secondary" icon={<CheckCheck className="size-4" />} disabled={unreadCount === 0} onClick={() => void markAllRead()}>
             Mark all as read
@@ -72,14 +72,14 @@ export function NotificationsPage() {
                 <div className="min-w-0 flex-1">
                   <p className={`text-sm ${n.isRead ? 'text-muted' : 'font-medium text-ink'}`}>{n.message}</p>
                   <div className="mt-1.5 flex flex-wrap items-center gap-2 text-xs text-muted">
-                    <Badge tone="blue">{DEPARTMENT_LABEL[n.change.affectedDepartment]}</Badge>
+                    {user.role !== 'DESIGNER' && <Badge tone="blue">{DEPARTMENT_LABEL[n.change.affectedDepartment]}</Badge>}
                     <span title={formatDateTime(n.createdAt)}>{timeAgo(n.createdAt)}</span>
                     <Link
                       to={notificationLink(user.role, n)}
                       onClick={() => void markRead(n.id)}
                       className="font-medium text-brand hover:underline"
                     >
-                      View change
+                      {user.role === 'DESIGNER' ? 'Open project' : user.role === 'REVIEWER' ? 'Open reviews' : 'View change'}
                     </Link>
                   </div>
                 </div>

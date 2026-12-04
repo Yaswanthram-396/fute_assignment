@@ -8,6 +8,8 @@ export interface Project {
   documentCount: number
   latestVersion: number | null
   lastUpdated: string
+  // Status of the latest comparison; null until the project has been compared.
+  reviewStatus: ChangeStatus | null
 }
 
 export interface DocumentSummary {
@@ -42,6 +44,10 @@ export async function createProject(input: { name: string; description?: string 
 
 export async function listDocuments(projectId: string): Promise<DocumentSummary[]> {
   return (await api.get<{ data: DocumentSummary[] }>(`/projects/${projectId}/documents`)).data.data
+}
+
+export async function removeDocument(id: string): Promise<void> {
+  await api.delete(`/documents/${id}`)
 }
 
 export async function getDocument(id: string): Promise<DocumentDetail> {

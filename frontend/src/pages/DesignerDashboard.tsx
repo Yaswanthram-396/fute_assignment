@@ -4,7 +4,6 @@ import { Link } from 'react-router-dom'
 import { getDesignerOverview, type DesignerOverview } from '../api/dashboard'
 import { errorMessage } from '../api/client'
 import { listProjects, type Project } from '../api/projects'
-import { AccessCheck } from '../components/AccessCheck'
 import { Badge } from '../components/Badge'
 import { ProjectTable } from '../components/ProjectTable'
 import { buttonClass } from '../components/ui/Button'
@@ -131,7 +130,6 @@ export function DesignerDashboard() {
           <ProjectTable projects={recentProjects} emptyAction={<Link to="/projects" className={buttonClass()}>Go to projects</Link>} />
         </Section>
 
-        <AccessCheck />
       </div>
     </>
   )

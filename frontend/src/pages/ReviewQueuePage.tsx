@@ -54,7 +54,7 @@ export function ReviewQueuePage() {
 
   return (
     <>
-      <PageHeader title="Reviews" description="Every change proposed by a comparison. Open one to see the evidence before you decide." />
+      <PageHeader title="Reviews" description="Each row is one project update. Open it to see every change and the evidence, then approve or reject the whole update." />
 
       <Section flush>
         <div role="tablist" aria-label="Review status" className="scroll-thin flex gap-1 overflow-x-auto border-b border-line px-3 pt-2">
@@ -127,8 +127,8 @@ export function ReviewQueuePage() {
         ) : (
           <ReviewTable
             items={items}
-            emptyTitle={filtered ? 'No changes match these filters' : `No ${status.toLowerCase()} changes`}
-            emptyText={filtered ? 'Try widening the date range or clearing a filter.' : status === 'PENDING' ? 'Nothing is waiting for review right now.' : `Changes you ${status === 'APPROVED' ? 'approve' : 'reject'} will be listed here.`}
+            emptyTitle={filtered ? 'No updates match these filters' : `No ${status.toLowerCase()} updates`}
+            emptyText={filtered ? 'Try widening the date range or clearing a filter.' : status === 'PENDING' ? 'Nothing is waiting for review right now.' : `Updates you ${status === 'APPROVED' ? 'approve' : 'reject'} will be listed here.`}
           />
         )}
       </Section>

@@ -45,6 +45,36 @@ export async function getDocument(organisationId: string, id: string) {
   return doc;
 }
 
+// Removes a version that was uploaded by mistake (wrong file, wrong order).
+// A version that a comparison has used is part of the review record, so it is
+// kept: removing it would orphan reviewed changes. A FAILED comparison produced
+// nothing, so it is cleared along with the document and the pair can be re-uploaded.
+export async function removeDocument(organisationId: string, id: string) {
+  const doc = await prisma.document.findFirst({
+    where: { id, organisationId },
+    select: { id: true, storageKey: true, versionNumber: true },
+  });
+  if (!doc) throw notFound('Document not found');
+
+  await prisma.$transaction(async (tx) => {
+    const uses = { OR: [{ oldDocumentId: id }, { newDocumentId: id }], organisationId };
+    const inUse = await tx.comparison.count({ where: { ...uses, status: { in: ['COMPLETED', 'PROCESSING'] } } });
+    if (inUse > 0) {
+      throw new AppError(
+        409,
+        'DOCUMENT_IN_USE',
+        `Version ${doc.versionNumber} has been compared, so it is part of the review record and cannot be removed.`,
+      );
+    }
+    await tx.comparison.deleteMany({ where: { ...uses, status: 'FAILED' } });
+    await tx.document.delete({ where: { id } });
+  });
+
+  // Row first, file second: a leftover file is harmless, a row with no file is not.
+  await fileStorage.remove(doc.storageKey).catch(() => undefined);
+  return { id: doc.id };
+}
+
 export async function uploadDocument(
   auth: { organisationId: string; userId: string },
   projectId: string,

@@ -3,18 +3,19 @@ import * as controller from '../controllers/review.controller';
 import { authenticate } from '../middleware/authenticate';
 import { requireRole } from '../middleware/authorize';
 
-// /api/reviews: the reviewer's work queue. Reviewer only.
+// /api/reviews: the reviewer's work queue. One review = one whole project update
+// (a comparison), decided as a unit. Reviewer only.
 export const reviewRouter = Router();
 reviewRouter.use(authenticate, requireRole('REVIEWER'));
 reviewRouter.get('/', controller.list);
 reviewRouter.get('/:id', controller.get);
+// The one write. Only a Reviewer, checked here and again against the DB in the
+// service. There is deliberately no per-change decision route.
+reviewRouter.patch('/:id/decision', controller.decide);
 
-// /api/changes: decisions, history and the approved feed.
+// /api/changes: the approved feed.
 export const changeRouter = Router();
 changeRouter.use(authenticate);
 // Any signed-in user of the organisation may read the approved feed. It is
 // hard-wired to status = APPROVED in the service.
 changeRouter.get('/approved', controller.approved);
-changeRouter.get('/:id/history', requireRole('REVIEWER', 'DESIGNER'), controller.history);
-// The one write. Only a Reviewer, checked here and again against the DB in the service.
-changeRouter.patch('/:id/decision', requireRole('REVIEWER'), controller.decide);

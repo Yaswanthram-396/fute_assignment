@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { errorMessage } from '../api/client'
 import { listReviews, type ReviewCounts, type ReviewListItem } from '../api/reviews'
-import { AccessCheck } from '../components/AccessCheck'
 import { ReviewTable } from '../components/ReviewTable'
 import { buttonClass } from '../components/ui/Button'
 import { Alert } from '../components/ui/feedback'
@@ -33,7 +32,7 @@ export function ReviewerDashboard() {
     <>
       <PageHeader
         title="Overview"
-        description="Review the changes found between document versions, then approve or reject each one."
+        description="Each project update is reviewed as a whole: approve every change in it, or reject the update."
         actions={
           <Link to="/reviewer/reviews" className={buttonClass()}>
             Open review queue <ArrowRight className="size-4" aria-hidden />
@@ -47,10 +46,10 @@ export function ReviewerDashboard() {
         <StatStrip
           loading={!counts && !error}
           stats={[
-            { label: 'Awaiting review', value: counts?.PENDING ?? 0, tone: 'accent', hint: 'need your decision' },
+            { label: 'Awaiting review', value: counts?.PENDING ?? 0, tone: 'accent', hint: 'updates need your decision' },
             { label: 'Approved', value: counts?.APPROVED ?? 0 },
             { label: 'Rejected', value: counts?.REJECTED ?? 0 },
-            { label: 'Total changes', value: counts ? counts.PENDING + counts.APPROVED + counts.REJECTED : 0 },
+            { label: 'Total updates', value: counts ? counts.PENDING + counts.APPROVED + counts.REJECTED : 0 },
           ]}
         />
 
@@ -68,15 +67,14 @@ export function ReviewerDashboard() {
           <ReviewTable
             items={error ? [] : pending}
             emptyTitle="You're all caught up"
-            emptyText="No changes are waiting for review. New ones appear here after a designer compares two document versions."
+            emptyText="No updates are waiting for review. New ones appear here after a designer compares two document versions."
           />
         </Section>
 
         <Section flush title="Recently reviewed" description="Your team's latest decisions">
-          <ReviewTable items={error ? [] : recent} emptyTitle="No decisions yet" emptyText="Approved and rejected changes will be listed here." />
+          <ReviewTable items={error ? [] : recent} emptyTitle="No decisions yet" emptyText="Approved and rejected updates will be listed here." />
         </Section>
 
-        <AccessCheck />
       </div>
     </>
   )
