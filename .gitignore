@@ -1,0 +1,9 @@
+﻿node_modules
+dist
+.env
+.env.local
+*.log
+.DS_Store
+coverage
+backend/storage/
+FUTE_Developer_Practical_Test.pdf

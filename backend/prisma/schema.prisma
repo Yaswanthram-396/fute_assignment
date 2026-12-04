@@ -1,0 +1,117 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  DESIGNER
+  REVIEWER
+  MARKETING
+}
+
+model Organisation {
+  id        String   @id @default(uuid())
+  name      String
+  slug      String   @unique
+  createdAt DateTime @default(now())
+
+  users     User[]
+  projects  Project[]
+  documents Document[]
+
+  @@map("organisations")
+}
+
+model User {
+  id             String   @id @default(uuid())
+  organisationId String
+  name           String
+  email          String   @unique
+  passwordHash   String
+  role           Role
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @default(now())
+
+  organisation  Organisation   @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  refreshTokens RefreshToken[]
+  documents     Document[]
+
+  @@index([organisationId, role])
+  @@map("users")
+}
+
+model Project {
+  id             String   @id @default(uuid())
+  organisationId String
+  name           String
+  description    String?
+  createdAt      DateTime @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  documents    Document[]
+
+  @@unique([organisationId, name])
+  // Lets Document reference (project, organisation) together, so the database
+  // itself guarantees a document can never sit in a different organisation
+  // than its project.
+  @@unique([id, organisationId])
+  @@map("projects")
+}
+
+enum DocumentFileType {
+  TXT
+  PDF
+}
+
+// One row per uploaded version. Rows are only ever inserted, never updated.
+// The original bytes live in file storage (see storageKey); `content` is the
+// extracted text used for display and, in a later phase, for comparison.
+model Document {
+  id             String           @id @default(uuid())
+  organisationId String
+  projectId      String
+  versionNumber  Int
+  fileName       String
+  fileType       DocumentFileType
+  mimeType       String
+  sizeBytes      Int
+  checksum       String // SHA-256 of the original bytes
+  storageKey     String           @unique
+  content        String
+  uploadedById   String
+  createdAt      DateTime         @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  project      Project      @relation(fields: [projectId, organisationId], references: [id, organisationId], onDelete: Restrict)
+  uploadedBy   User         @relation(fields: [uploadedById], references: [id], onDelete: Restrict)
+
+  // Two uploads can never end up with the same version number.
+  @@unique([projectId, versionNumber])
+  @@index([organisationId, projectId])
+  @@map("documents")
+}
+
+// Refresh tokens are opaque random strings. Only a SHA-256 hash is stored, so a
+// database leak does not leak usable tokens. Every login starts a new "family";
+// each refresh rotates the token within the family. Presenting an already-used
+// token means theft is likely, so the whole family is revoked.
+model RefreshToken {
+  id         String    @id @default(uuid())
+  userId     String
+  familyId   String
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  revokedAt  DateTime?
+  replacedBy String?
+  createdAt  DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([familyId])
+  @@map("refresh_tokens")
+}

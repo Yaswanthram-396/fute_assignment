@@ -1,0 +1,115 @@
+# Project Change Desk
+
+Multi-tenant app where design teams upload project document versions and other departments review and act on the changes. This repository currently contains authentication and role-based access (Phase 1-2) and **projects, document upload and versioning (Phase 3)**. AI comparison, review and notifications come in later phases (see `CLAUDE.md`).
+
+```
+frontend/   React + TypeScript + Tailwind + React Router (Vite)
+backend/    Node.js + Express + TypeScript + Prisma
+            PostgreSQL (shared database, organisation-level isolation)
+```
+
+## Setup
+
+Prerequisites: Node 20+, PostgreSQL 14+.
+
+1. **Database** – create an empty database, e.g. `change_desk`.
+2. **Backend env** – `cd backend`, copy `.env.example` to `.env`, set `DATABASE_URL` and generate the two JWT secrets:
+   ```powershell
+   node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
+   ```
+3. **Install, migrate, seed, run**:
+   ```powershell
+   cd backend
+   npm install
+   npx prisma migrate dev --name init
+   npm run db:seed
+   npm run dev          # http://localhost:4000
+   ```
+4. **Frontend** (second terminal):
+   ```powershell
+   cd frontend
+   npm install
+   npm run dev          # http://localhost:5173 (proxies /api to :4000)
+   ```
+
+## Test accounts (local development only)
+
+All use the password from `SEED_PASSWORD` (default `Password123!`).
+
+| Organisation | Role      | Email                  |
+| ------------ | --------- | ---------------------- |
+| Alpha        | Designer  | designer@alpha.test    |
+| Alpha        | Reviewer  | reviewer@alpha.test    |
+| Alpha        | Marketing | marketing@alpha.test   |
+| Beta         | Reviewer  | reviewer@beta.test     |
+
+## Tests
+
+```powershell
+cd backend
+npm test        # needs the migrated + seeded database from step 3
+```
+
+Covers login for all four accounts, token validation (including forged and `alg: none` tokens), RBAC on every role endpoint, organisation scoping, refresh rotation, reuse detection, logout, and deactivated users.
+
+## How authentication works
+
+- **Login** `POST /api/auth/login` returns `{ user, accessToken }` in the body and sets the refresh token as an **httpOnly cookie** (path `/api/auth`).
+- **Access token**: short-lived JWT (15 min, HS256) holding user id, organisation id and role. The frontend keeps it **in memory only** and sends it as `Authorization: Bearer`.
+- **Refresh token**: random opaque value, 7 days. Only an HMAC hash is stored (`refresh_tokens` table). `POST /api/auth/refresh` **rotates** it. Replaying an already-used token revokes the whole login session ("family"), because it suggests theft. A 10 s grace window avoids false alarms when two tabs refresh simultaneously.
+- **Page reload**: the in-memory token is gone, so the app calls `/auth/refresh` with the cookie to restore the session. If an API call returns 401 the client refreshes once and replays the request.
+- **Logout** `POST /api/auth/logout` revokes the family and clears the cookie.
+
+## How role-based access works
+
+- `authenticate` middleware verifies the JWT, then **re-reads the user from the database**. Role and organisation always come from the server, so a disabled user or changed role takes effect immediately, and nothing the client sends is trusted.
+- `requireRole('REVIEWER')` middleware guards routes (403 otherwise). Example endpoints: `GET /api/dashboard/{designer|reviewer|marketing}`.
+- Every tenant-scoped query must filter by `req.auth.organisationId`, never by an ID from the request.
+- The React route guards (`ProtectedRoute`) are only for user experience. The dashboards include an **Access check** button that calls all three role endpoints so you can see 200 vs 403 live.
+
+## API
+
+| Method | Path                       | Auth        | Notes                          |
+| ------ | -------------------------- | ----------- | ------------------------------ |
+| POST   | `/api/auth/login`          | –           | rate limited                   |
+| POST   | `/api/auth/refresh`        | cookie      | rotates refresh token          |
+| POST   | `/api/auth/logout`         | cookie      |                                |
+| GET    | `/api/auth/me`             | access token |                               |
+| GET    | `/api/dashboard/designer`  | DESIGNER    | placeholder                    |
+| GET    | `/api/dashboard/reviewer`  | REVIEWER    | placeholder                    |
+| GET    | `/api/dashboard/marketing` | MARKETING   | placeholder                    |
+| GET    | `/api/projects`            | any role    | own organisation only          |
+| POST   | `/api/projects`            | DESIGNER    | `{ name, description? }`        |
+| GET    | `/api/projects/:id`        | any role    | 404 if another organisation's  |
+| POST   | `/api/projects/:id/documents` | DESIGNER | multipart, field `file` (.txt/.pdf) |
+| GET    | `/api/projects/:id/documents` | DESIGNER, REVIEWER | version history, newest first |
+| GET    | `/api/documents/:id`       | DESIGNER, REVIEWER | metadata + extracted text |
+| GET    | `/api/health`              | –           |                                |
+
+Errors always look like `{ "error": { "code", "message" } }`; stack traces are never returned.
+
+
+## Projects, documents and versioning
+
+- Seeded: **Cedar Heights** (Alpha) and **Maple Court** (Beta). The exact sample documents from the brief are in `samples/`.
+- **Who can do what**: Designers create projects and upload. Designers and Reviewers read documents. Marketing sees project names only (approved changes arrive in a later phase).
+- **Tenant isolation**: every query includes `organisationId` taken from the access token. Another organisation's project or document returns **404**, identical to a missing one, so IDs cannot be probed. The database enforces it too: `documents` has a composite foreign key `(projectId, organisationId)` to `projects`.
+- **Upload validation** (server side): extension (.txt/.pdf), MIME type must match the extension, size limit (`MAX_UPLOAD_MB`, default 5), not empty, TXT must be valid UTF-8 text, PDF must be a real PDF with extractable text (scanned PDFs are rejected).
+- **Storage**: original bytes go through a `FileStorage` interface (`backend/src/storage`), implemented on local disk under `STORAGE_DIR` with random server-chosen keys and no-overwrite writes. The database keeps metadata, a SHA-256 checksum and the extracted text. To move to S3 or Azure Blob, implement the interface.
+- **Versioning**: the server assigns numbers inside a transaction that locks the project row, with a unique `(projectId, versionNumber)` constraint as the safety net. Rows are insert-only, so a version is never overwritten.
+
+### Manual walkthrough
+
+1. Sign in as `designer@alpha.test`, open **Cedar Heights**.
+2. Upload `samples/cedar-heights-v1.txt`, then `samples/cedar-heights-v2.txt`. Both appear in the history (v2 on top); **View text** on v1 still shows the limestone text.
+3. Sign out, sign in as `reviewer@beta.test`. Only Maple Court is listed, and opening the Cedar Heights URL (or calling `/api/projects/<id>/documents`) returns not found.
+
+## Deployment notes
+
+Frontend and backend can be separate services. If they live on different sites set `COOKIE_SAMESITE=none`, `COOKIE_SECURE=true`, `CORS_ORIGINS=<frontend origin>` on the backend and `VITE_API_URL=<backend>/api` on the frontend. Run `npm run build && npm run db:deploy && npm start` for the backend.
+
+## Known limitations (current phase)
+
+- No password reset or self-service signup (users are seeded).
+- Dashboards are placeholders.
+- Cross-site cookie deployments (`SameSite=none`) would warrant an explicit CSRF token on `/auth/refresh` and `/auth/logout`.
