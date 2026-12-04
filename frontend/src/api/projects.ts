@@ -6,6 +6,8 @@ export interface Project {
   description: string | null
   createdAt: string
   documentCount: number
+  latestVersion: number | null
+  lastUpdated: string
 }
 
 export interface DocumentSummary {
@@ -46,10 +48,17 @@ export async function getDocument(id: string): Promise<DocumentDetail> {
   return (await api.get<{ data: DocumentDetail }>(`/documents/${id}`)).data.data
 }
 
-export async function uploadDocument(projectId: string, file: File): Promise<DocumentSummary> {
+export async function uploadDocument(
+  projectId: string,
+  file: File,
+  onProgress?: (percent: number) => void,
+): Promise<DocumentSummary> {
   const form = new FormData()
   form.append('file', file)
-  return (await api.post<{ data: DocumentSummary }>(`/projects/${projectId}/documents`, form)).data.data
+  const res = await api.post<{ data: DocumentSummary }>(`/projects/${projectId}/documents`, form, {
+    onUploadProgress: (e) => onProgress?.(e.total ? Math.round((e.loaded / e.total) * 100) : 0),
+  })
+  return res.data.data
 }
 
 // ---------------------------------------------------------------------------

@@ -8,6 +8,7 @@ import { authRouter } from './routes/auth.routes';
 import { comparisonRouter } from './routes/comparison.routes';
 import { dashboardRouter } from './routes/dashboard.routes';
 import { documentRouter } from './routes/document.routes';
+import { notificationRouter } from './routes/notification.routes';
 import { projectRouter } from './routes/project.routes';
 import { changeRouter, reviewRouter } from './routes/review.routes';
 
@@ -37,6 +38,7 @@ export function createApp() {
   app.use('/api/comparisons', comparisonRouter);
   app.use('/api/reviews', reviewRouter);
   app.use('/api/changes', changeRouter);
+  app.use('/api/notifications', notificationRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);

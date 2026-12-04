@@ -1,19 +1,29 @@
+import { ShieldAlert } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
 import { ROLE_HOME } from '../auth/types'
+import { buttonClass } from '../components/ui/Button'
+import { EmptyState } from '../components/ui/feedback'
+import { Section } from '../components/ui/PageHeader'
 
+// Shown inside the app shell, so the user can still navigate or sign out.
 export function ForbiddenPage() {
   const { user } = useAuth()
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-3 bg-slate-50 px-4 text-center">
-      <h1 className="text-2xl font-semibold text-slate-900">Access denied</h1>
-      <p className="text-sm text-slate-600">Your role does not have access to that page.</p>
-      <Link
-        to={user ? ROLE_HOME[user.role] : '/login'}
-        className="rounded bg-slate-900 px-4 py-2 text-sm font-medium text-white hover:bg-slate-800"
-      >
-        Go to my dashboard
-      </Link>
+    <div className="mx-auto max-w-xl pt-8">
+      <Section flush>
+        <EmptyState
+          icon={ShieldAlert}
+          title="Access denied"
+          action={
+            <Link to={user ? ROLE_HOME[user.role] : '/login'} className={buttonClass()}>
+              Go to my overview
+            </Link>
+          }
+        >
+          Your role does not have access to that page. The server enforces this on every request, not just on screen.
+        </EmptyState>
+      </Section>
     </div>
   )
 }

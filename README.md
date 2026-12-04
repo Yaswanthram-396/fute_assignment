@@ -75,9 +75,9 @@ Covers login for all four accounts, token validation (including forged and `alg:
 | POST   | `/api/auth/refresh`        | cookie      | rotates refresh token          |
 | POST   | `/api/auth/logout`         | cookie      |                                |
 | GET    | `/api/auth/me`             | access token |                               |
-| GET    | `/api/dashboard/designer`  | DESIGNER    | placeholder                    |
-| GET    | `/api/dashboard/reviewer`  | REVIEWER    | placeholder                    |
-| GET    | `/api/dashboard/marketing` | MARKETING   | placeholder                    |
+| GET    | `/api/dashboard/designer`  | DESIGNER    | counts, recent uploads, comparisons needing attention |
+| GET    | `/api/dashboard/reviewer`  | REVIEWER    | role check (data comes from `/api/reviews`) |
+| GET    | `/api/dashboard/marketing` | MARKETING   | role check (data comes from `/api/changes/approved`) |
 | GET    | `/api/projects`            | any role    | own organisation only          |
 | POST   | `/api/projects`            | DESIGNER    | `{ name, description? }`        |
 | GET    | `/api/projects/:id`        | any role    | 404 if another organisation's  |
@@ -163,7 +163,7 @@ Validation: both documents must exist in the caller's organisation (otherwise 40
 
 A Reviewer works through the changes a comparison produced and approves or rejects each one. Only `APPROVED` changes are eligible for the approved-change feed.
 
-- **Reviewer dashboard** (`/reviewer`): Pending / Approved / Rejected tabs with counts, filters for project, department and comparison date, and a table of project, field, old → new, department, comparison date and status. Each row opens the change page (`/reviewer/changes/:id`) with both document versions, old and new values, evidence from each version, the AI impact analysis (marked *inferred* / confidence / uncertainty), the decision form and the decision history.
+- **Reviewer screens**: `/reviewer` is an overview (awaiting count, recent decisions). `/reviewer/reviews` is the queue: Pending / Approved / Rejected tabs with counts, filters for project, department and comparison date, and a table of project, field, old → new, department, comparison date and status. Each row opens the change page (`/reviewer/reviews/:id`) with both document versions, old and new values, evidence from each version, the AI impact analysis (marked *inferred* / confidence / uncertainty), the decision form and the decision history.
 - **Approve**: optional comment, inline confirmation. **Reject**: a comment is **required** (checked in the UI and again on the server), inline confirmation. Decisions are final.
 - **Designers** see the real status of each change on their comparison view, including who decided, when, and the rejection reason, but have no approval controls.
 
@@ -185,11 +185,40 @@ A Reviewer works through the changes a comparison produced and approves or rejec
 | GET    | `/api/reviews/:id`           | REVIEWER                    | full detail with project, versions and history           |
 | PATCH  | `/api/changes/:id/decision`  | REVIEWER                    | `{ decision: "APPROVED" \| "REJECTED", comment? }`; 409 if already decided |
 | GET    | `/api/changes/:id/history`   | REVIEWER, DESIGNER          | decisions for one change                                 |
-| GET    | `/api/changes/approved`      | any role                    | approved changes only (status fixed in code); `?projectId&department&from&to` (dates = approval date) |
+| GET    | `/api/changes/approved`      | any role                    | approved changes only (status fixed in code); `?projectId&department&changeType=CHANGED\|ADDED\|REMOVED&from&to` (dates = approval date) |
 
-The list endpoint is `GET /api/reviews?status=PENDING` rather than a separate `/reviews/pending`, so one route serves all three tabs. There is no Marketing screen for the approved feed yet; the endpoint exists and is tested for it.
+The list endpoint is `GET /api/reviews?status=PENDING` rather than a separate `/reviews/pending`, so one route serves all three tabs.
 
 **Manual walkthrough**: as `designer@alpha.test` upload both Cedar Heights files from `samples/` and compare them; sign in as `reviewer@alpha.test`, open the three pending changes, approve one and reject another (the comment box must be filled); check the decision history; sign back in as the Designer to see the statuses; as `reviewer@beta.test` the Alpha changes are not found, and a Designer or Marketing token calling `PATCH /api/changes/:id/decision` gets 403.
+
+## Marketing feed and notifications (Phase 6)
+
+**Marketing** (`/marketing`, `/marketing/changes`) sees only approved changes for its own organisation: project, field, old → new, department, AI impact, suggested action, approval date and reviewer, filterable by project, department, change type and approval date. The status is fixed to `APPROVED` in the service, so pending or rejected changes can never appear there, whatever the query string says.
+
+**Notification workflow** (`backend/src/services/notification.service.ts`):
+
+1. A Reviewer approves a change. Inside the **same transaction** as the status update and the approval row, `notifyApproval` finds active users of that organisation whose role covers the change's department and inserts one notification each.
+2. If anything in that transaction fails, the approval and its notifications roll back together.
+3. **Idempotent**: `notifications` is unique on `(userId, changeId)` and rows are inserted with `createMany({ skipDuplicates: true })`, so a repeat call creates nothing.
+4. **Tenant-safe in the database**: composite foreign keys `(userId, organisationId)` and `(changeId, organisationId)` make it impossible to store a notification linking a user and a change from different organisations.
+5. Rejections create no notifications.
+
+**Who is notified** (`DEPARTMENT_ROLES`): `MARKETING` and `SALES` changes notify Marketing users (one role covers both teams). `OPERATIONS` and unclear departments notify nobody because there is no matching role yet; they still appear in the approved feed. The schema stores a single `affectedDepartment` per change; supporting several would need a `change_departments` join table.
+
+**Read state** is `readAt` (null = unread). The message is a snapshot written at approval time. The bell polls every 60 seconds and on window focus (no WebSockets); marking read updates the screen immediately and is corrected by re-fetching from the server if the call fails.
+
+| Method | Path                           | Roles    | Notes                                              |
+| ------ | ------------------------------ | -------- | -------------------------------------------------- |
+| GET    | `/api/notifications`           | any role | the caller's own only; `?unread=true&limit=` ; returns `{ items, unreadCount }` |
+| PATCH  | `/api/notifications/:id/read`  | any role | 404 unless it belongs to the caller                |
+| PATCH  | `/api/notifications/read-all`  | any role | marks only the caller's own                        |
+| GET    | `/api/dashboard/designer`      | DESIGNER | now returns real activity (counts, recent uploads, comparisons needing attention) |
+
+Marketing cannot call `GET /api/reviews` or `PATCH /api/changes/:id/decision` (403), and another user's notification returns 404, even inside the same organisation.
+
+## Interface and design system
+
+One shell for every role: a sidebar with role-specific navigation (drawer on phones), a top bar with organisation, notification bell and user menu. Colours and spacing are tokens in `frontend/src/index.css` (`@theme`): canvas `#F7F7F2`, surface `#FFFFFF`, primary green `#244C3A`, sage `#849783`, soft green `#F1F4EE`, terracotta `#C47B58`, ink `#252B27`, muted `#727A73`, border `#E5E9E2`; Inter font. Reusable pieces live in `frontend/src/components/ui/` (Button, Field/Input/Select/Textarea, DataTable, EmptyState, Skeleton, Alert, PageHeader/Section, ConfirmationDialog, Toast, StatStrip) and `components/shell/` (AppSidebar, TopNavigation, NotificationPanel, UserMenu). `DataTable` renders a table on tablet and up and stacked cards on phones. New frontend dependencies: `lucide-react` (icons) and `@fontsource-variable/inter` (self-hosted font).
 
 ## Deployment notes
 
@@ -198,7 +227,10 @@ Frontend and backend can be separate services. If they live on different sites s
 ## Known limitations (current phase)
 
 - No password reset or self-service signup (users are seeded).
-- The Designer and Marketing dashboards are still placeholders (Marketing's approved-change feed and notifications are not built).
+- Only Marketing users receive notifications today. The bell and page exist for every role, but Designers and Reviewers are never notified, and there is no Operations role, so Operations changes notify nobody.
+- A change has a single affected department.
+- Notifications refresh by polling (60 s), not push.
+- There is no settings or profile page.
 - Review decisions cannot be reopened or reversed.
 - The review list shows at most 200 changes per status; there is no pagination yet.
 - Cross-site cookie deployments (`SameSite=none`) would warrant an explicit CSRF token on `/auth/refresh` and `/auth/logout`.

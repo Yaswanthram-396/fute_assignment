@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
 import { errorMessage } from '../api/client'
 import { getProject, listDocuments, type DocumentSummary, type Project } from '../api/projects'
 import { useAuth } from '../auth/AuthContext'
-import { ROLE_HOME } from '../auth/types'
+import { Badge } from '../components/Badge'
 import { ComparisonSection } from '../components/ComparisonSection'
 import { DocumentHistory } from '../components/DocumentHistory'
 import { DocumentUpload } from '../components/DocumentUpload'
+import { projectRef } from '../components/ProjectTable'
+import { Alert, Skeleton } from '../components/ui/feedback'
+import { PageHeader } from '../components/ui/PageHeader'
+import { useParams } from 'react-router-dom'
 
-// Shared by Designer and Reviewer. Designers can upload; Reviewers get the same
-// view read-only. (The API enforces this; the UI just hides what is not allowed.)
+// Shared by Designer and Reviewer. Designers can upload and compare; Reviewers get
+// the same view read-only. (The API enforces this; the UI just hides what is not allowed.)
 export function ProjectDetailPage() {
   const { projectId = '' } = useParams()
   const { user } = useAuth()
@@ -32,33 +35,61 @@ export function ProjectDetailPage() {
     void reload()
   }, [reload])
 
-  const back = (
-    <Link to={user ? ROLE_HOME[user.role] : '/'} className="text-sm text-slate-600 hover:underline">
-      ← Back to projects
-    </Link>
-  )
+  const crumbs = [{ label: 'Projects', to: '/projects' }, { label: project?.name ?? 'Project' }]
 
   if (error) {
     return (
-      <div className="space-y-4">
-        {back}
-        <p role="alert" className="rounded bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
+      <>
+        <PageHeader title="Project not available" crumbs={[{ label: 'Projects', to: '/projects' }, { label: 'Project' }]} />
+        <Alert title="We couldn't open this project">{error}</Alert>
+      </>
+    )
+  }
+  if (!project || !documents) {
+    return (
+      <div role="status" aria-label="Loading project" className="space-y-4">
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-8 w-72" />
+        <Skeleton className="h-48 w-full" />
       </div>
     )
   }
-  if (!project || !documents) return <p className="text-sm text-slate-500">Loading…</p>
+
+  const isDesigner = user?.role === 'DESIGNER'
 
   return (
-    <div className="space-y-6">
-      {back}
-      <div>
-        <h1 className="text-2xl font-semibold">{project.name}</h1>
-        {project.description && <p className="mt-1 text-sm text-slate-600">{project.description}</p>}
-      </div>
+    <>
+      <PageHeader
+        crumbs={crumbs}
+        title={project.name}
+        description={project.description}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge>{projectRef(project.id)}</Badge>
+            {project.latestVersion && <Badge tone="green">Latest v{project.latestVersion}</Badge>}
+            <Badge tone="blue">
+              {project.documentCount} {project.documentCount === 1 ? 'version' : 'versions'}
+            </Badge>
+          </div>
+        }
+      />
 
-      {user?.role === 'DESIGNER' && <DocumentUpload projectId={project.id} onUploaded={() => void reload()} />}
-      <DocumentHistory documents={documents} />
-      <ComparisonSection projectId={project.id} documents={documents} canCompare={user?.role === 'DESIGNER'} />
-    </div>
+      <div className="space-y-6">
+        {isDesigner ? (
+          <div className="grid items-start gap-6 lg:grid-cols-5">
+            <div className="lg:col-span-2">
+              <DocumentUpload projectId={project.id} onUploaded={() => void reload()} />
+            </div>
+            <div className="lg:col-span-3">
+              <DocumentHistory documents={documents} />
+            </div>
+          </div>
+        ) : (
+          <DocumentHistory documents={documents} />
+        )}
+
+        <ComparisonSection projectId={project.id} documents={documents} canCompare={isDesigner} />
+      </div>
+    </>
   )
 }

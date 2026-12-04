@@ -1,18 +1,28 @@
+import { CheckCircle2, FileText, XCircle } from 'lucide-react'
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { errorMessage } from '../api/client'
 import { decideChange, getReview, type ReviewDetail } from '../api/reviews'
-import { ChangeCard } from '../components/ChangeCard'
+import { ChangeComparison } from '../components/ChangeComparison'
 import { DecisionHistory } from '../components/DecisionHistory'
+import { projectRef } from '../components/ProjectTable'
+import { StatusBadge } from '../components/StatusBadge'
+import { Button } from '../components/ui/Button'
+import { ConfirmationDialog } from '../components/ui/ConfirmationDialog'
+import { Alert, Skeleton } from '../components/ui/feedback'
+import { Field, Textarea } from '../components/ui/forms'
+import { PageHeader, Section } from '../components/ui/PageHeader'
+import { useToast } from '../components/ui/Toast'
 import { formatDateTime } from '../lib/format'
 
 type Decision = 'APPROVED' | 'REJECTED'
+const crumbsFor = (label: string) => [{ label: 'Reviews', to: '/reviewer/reviews' }, { label }]
 
 export function ChangeReviewPage() {
   const { changeId = '' } = useParams()
+  const { notify } = useToast()
   const [change, setChange] = useState<ReviewDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [feedback, setFeedback] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null)
 
   const load = useCallback(async () => {
     try {
@@ -27,89 +37,109 @@ export function ChangeReviewPage() {
     void load()
   }, [load])
 
-  const back = (
-    <Link to="/reviewer" className="text-sm text-slate-600 hover:underline">
-      ← Back to review queue
-    </Link>
-  )
-
   if (error) {
     return (
-      <div className="space-y-4">
-        {back}
-        <p role="alert" className="rounded bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>
+      <>
+        <PageHeader title="Change not available" crumbs={crumbsFor('Change')} />
+        <Alert title="We couldn't open this change">{error}</Alert>
+      </>
+    )
+  }
+  if (!change) {
+    return (
+      <div role="status" aria-label="Loading change" className="space-y-4">
+        <Skeleton className="h-4 w-40" />
+        <Skeleton className="h-8 w-72" />
+        <Skeleton className="h-64 w-full" />
       </div>
     )
   }
-  if (!change) return <p className="text-sm text-slate-500">Loading…</p>
 
   const { comparison, project } = change
 
   return (
-    <div className="space-y-6">
-      {back}
-      <div>
-        <h1 className="text-2xl font-semibold">Review change: {change.fieldName}</h1>
-        <p className="mt-1 text-sm text-slate-600">
-          <Link to={`/projects/${project.id}`} className="font-medium underline">{project.name}</Link>
-          {' · '}Version {comparison.oldDocument.versionNumber} ({comparison.oldDocument.fileName}) → Version{' '}
-          {comparison.newDocument.versionNumber} ({comparison.newDocument.fileName})
-          {' · '}compared {formatDateTime(comparison.createdAt)} by {comparison.createdBy.name}
-        </p>
-        {project.description && <p className="mt-1 text-sm text-slate-500">{project.description}</p>}
-      </div>
-
-      {feedback && (
-        <p
-          role="status"
-          className={`rounded px-4 py-3 text-sm ${feedback.tone === 'ok' ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'}`}
-        >
-          {feedback.text}
-        </p>
-      )}
-
-      <ChangeCard
-        change={change}
-        oldVersion={comparison.oldDocument.versionNumber}
-        newVersion={comparison.newDocument.versionNumber}
-        decision={change.history[0]}
+    <>
+      <PageHeader
+        crumbs={crumbsFor(change.fieldName)}
+        title={change.fieldName}
+        description={
+          <>
+            <Link to={`/projects/${project.id}`} className="font-medium text-brand hover:underline">
+              {project.name}
+            </Link>{' '}
+            · {projectRef(project.id)}
+          </>
+        }
+        actions={<StatusBadge status={change.status} />}
       />
 
-      {change.status === 'PENDING' ? (
-        <DecisionPanel
-          changeId={change.id}
-          onDecided={(updated, decision) => {
-            setChange(updated)
-            setFeedback({
-              tone: 'ok',
-              text:
-                decision === 'APPROVED'
-                  ? 'Change approved. It is now eligible for the approved-change feed.'
-                  : 'Change rejected. It will not appear as an approved change.',
-            })
-          }}
-          onConflict={(message) => {
-            setFeedback({ tone: 'error', text: message })
-            void load()
-          }}
-        />
-      ) : (
-        <p className="rounded-lg border border-slate-200 bg-white px-5 py-4 text-sm text-slate-600">
-          This change has been {change.status.toLowerCase()}. Decisions are final and cannot be changed or repeated.
-        </p>
-      )}
+      <div className="grid items-start gap-6 lg:grid-cols-3">
+        <div className="space-y-6 lg:col-span-2">
+          <Section title="Comparison context">
+            <dl className="grid gap-4 text-sm sm:grid-cols-2">
+              <VersionInfo label="Previous version" doc={comparison.oldDocument} />
+              <VersionInfo label="New version" doc={comparison.newDocument} />
+            </dl>
+            <p className="mt-4 text-xs text-muted">
+              Compared {formatDateTime(comparison.createdAt)} by {comparison.createdBy.name}.
+            </p>
+          </Section>
 
-      <DecisionHistory history={change.history} />
+          <ChangeComparison
+            change={change}
+            oldVersion={comparison.oldDocument.versionNumber}
+            newVersion={comparison.newDocument.versionNumber}
+            heading={false}
+          />
+        </div>
+
+        <div className="space-y-6 lg:sticky lg:top-24">
+          {change.status === 'PENDING' ? (
+            <DecisionPanel
+              change={change}
+              onDecided={(updated, decision) => {
+                setChange(updated)
+                notify('success', decision === 'APPROVED' ? 'Change approved. It is now visible to the relevant teams.' : 'Change rejected. It will not appear as an approved change.')
+              }}
+              onConflict={(message) => {
+                notify('error', message)
+                void load()
+              }}
+            />
+          ) : (
+            <Alert tone={change.status === 'APPROVED' ? 'success' : 'info'} title={`This change has been ${change.status.toLowerCase()}`}>
+              Decisions are final and cannot be changed or repeated.
+            </Alert>
+          )}
+          <DecisionHistory history={change.history} />
+        </div>
+      </div>
+    </>
+  )
+}
+
+function VersionInfo({ label, doc }: { label: string; doc: { versionNumber: number; fileName: string; createdAt: string } }) {
+  return (
+    <div className="flex gap-3">
+      <span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-soft text-sm font-semibold text-brand">v{doc.versionNumber}</span>
+      <div className="min-w-0">
+        <dt className="text-xs text-muted">{label}</dt>
+        <dd className="flex items-center gap-1.5 break-all font-medium">
+          <FileText className="size-3.5 shrink-0 text-sage" aria-hidden />
+          {doc.fileName}
+        </dd>
+        <dd className="text-xs text-muted">Uploaded {formatDateTime(doc.createdAt)}</dd>
+      </div>
     </div>
   )
 }
 
 function DecisionPanel({
-  changeId,
+  change,
   onDecided,
   onConflict,
 }: {
-  changeId: string
+  change: ReviewDetail
   onDecided: (updated: ReviewDetail, decision: Decision) => void
   onConflict: (message: string) => void
 }) {
@@ -124,7 +154,6 @@ function DecisionPanel({
     // The server also enforces this; checking here just saves a round trip.
     if (decision === 'REJECTED' && !comment.trim()) {
       setCommentError('Please explain why you are rejecting this change.')
-      setConfirming(null)
       return
     }
     setCommentError(null)
@@ -135,89 +164,74 @@ function DecisionPanel({
     if (!confirming || busy) return
     setBusy(true)
     setSubmitError(null)
+    const decision = confirming
     try {
-      onDecided(await decideChange(changeId, confirming, comment), confirming)
+      const updated = await decideChange(change.id, decision, comment)
+      setConfirming(null)
+      onDecided(updated, decision)
     } catch (e) {
       const status = (e as { response?: { status?: number } }).response?.status
+      setConfirming(null)
       if (status === 409) onConflict(errorMessage(e))
       else setSubmitError(errorMessage(e, 'Could not save your decision'))
-      setConfirming(null)
     } finally {
       setBusy(false)
     }
   }
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-5" aria-label="Your decision">
-      <h2 className="text-sm font-semibold">Your decision</h2>
-      <label htmlFor="decision-comment" className="mt-3 block text-xs uppercase tracking-wide text-slate-500">
-        Comment <span className="normal-case">(optional to approve, required to reject)</span>
-      </label>
-      <textarea
-        id="decision-comment"
-        rows={3}
-        maxLength={1000}
-        value={comment}
-        disabled={busy}
-        onChange={(e) => {
-          setComment(e.target.value)
-          if (e.target.value.trim()) setCommentError(null)
-        }}
-        aria-invalid={commentError ? true : undefined}
-        aria-describedby={commentError ? 'comment-error' : undefined}
-        className={`mt-1 w-full rounded border px-3 py-2 text-sm ${commentError ? 'border-red-400' : 'border-slate-300'}`}
-      />
-      {commentError && (
-        <p id="comment-error" role="alert" className="mt-1 text-sm text-red-700">{commentError}</p>
-      )}
-      {submitError && <p role="alert" className="mt-2 text-sm text-red-700">{submitError}</p>}
+    <Section title="Your decision" description="Approving makes this change visible to the teams it affects.">
+      <Field label="Comment" hint="Optional when approving. Required when rejecting." error={commentError}>
+        <Textarea
+          rows={4}
+          maxLength={1000}
+          value={comment}
+          disabled={busy}
+          placeholder="Add context for the team…"
+          onChange={(e) => {
+            setComment(e.target.value)
+            if (e.target.value.trim()) setCommentError(null)
+          }}
+        />
+      </Field>
 
-      {!confirming ? (
-        <div className="mt-4 flex gap-3">
-          <button
-            onClick={() => start('APPROVED')}
-            className="rounded bg-green-700 px-4 py-2 text-sm font-medium text-white hover:bg-green-800"
-          >
-            Approve
-          </button>
-          <button
-            onClick={() => start('REJECTED')}
-            className="rounded border border-red-300 bg-white px-4 py-2 text-sm font-medium text-red-700 hover:bg-red-50"
-          >
-            Reject
-          </button>
-        </div>
-      ) : (
-        <div
-          role="alertdialog"
-          aria-label={confirming === 'APPROVED' ? 'Confirm approval' : 'Confirm rejection'}
-          className="mt-4 rounded border border-slate-200 bg-slate-50 p-4"
-        >
-          <p className="text-sm">
-            {confirming === 'APPROVED'
-              ? 'Approve this change? It will become eligible for the approved-change feed. This cannot be undone.'
-              : 'Reject this change? It will never appear as an approved change. This cannot be undone.'}
-          </p>
-          <div className="mt-3 flex gap-3">
-            <button
-              onClick={() => void submit()}
-              disabled={busy}
-              className={`rounded px-4 py-2 text-sm font-medium text-white disabled:opacity-60 ${
-                confirming === 'APPROVED' ? 'bg-green-700 hover:bg-green-800' : 'bg-red-700 hover:bg-red-800'
-              }`}
-            >
-              {busy ? 'Saving…' : confirming === 'APPROVED' ? 'Confirm approval' : 'Confirm rejection'}
-            </button>
-            <button
-              onClick={() => setConfirming(null)}
-              disabled={busy}
-              className="rounded border border-slate-300 px-4 py-2 text-sm hover:bg-slate-100 disabled:opacity-60"
-            >
-              Cancel
-            </button>
-          </div>
+      {submitError && (
+        <div className="mt-4">
+          <Alert>{submitError}</Alert>
         </div>
       )}
-    </section>
+
+      <div className="mt-5 grid grid-cols-2 gap-3">
+        <Button onClick={() => start('APPROVED')} icon={<CheckCircle2 className="size-4" />}>
+          Approve
+        </Button>
+        <Button variant="dangerOutline" onClick={() => start('REJECTED')} icon={<XCircle className="size-4" />}>
+          Reject
+        </Button>
+      </div>
+
+      <ConfirmationDialog
+        open={confirming === 'APPROVED'}
+        title="Approve this change?"
+        confirmLabel="Approve change"
+        loading={busy}
+        onConfirm={() => void submit()}
+        onCancel={() => setConfirming(null)}
+      >
+        “{change.fieldName}” will be marked as approved and shown to the teams it affects. This decision is final.
+      </ConfirmationDialog>
+
+      <ConfirmationDialog
+        open={confirming === 'REJECTED'}
+        title="Reject this change?"
+        confirmLabel="Reject change"
+        tone="danger"
+        loading={busy}
+        onConfirm={() => void submit()}
+        onCancel={() => setConfirming(null)}
+      >
+        “{change.fieldName}” will never appear as an approved change. Your comment will be recorded with the decision. This decision is final.
+      </ConfirmationDialog>
+    </Section>
   )
 }

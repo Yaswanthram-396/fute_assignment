@@ -55,15 +55,31 @@ export type ReviewDetail = Omit<Change, 'fieldKey' | 'approvals'> & {
 export interface ApprovedChange {
   id: string
   fieldName: string
+  changeType: ChangeType
   oldValue: string | null
   newValue: string | null
+  oldEvidence: string | null
+  newEvidence: string | null
   affectedDepartment: Department
   businessImpact: string
   suggestedAction: string
-  project: { id: string; name: string }
+  impactInferred: boolean
+  confidence: Confidence
+  uncertaintyNote: string | null
+  project: { id: string; name: string; description: string | null }
+  oldVersion: number
+  newVersion: number
   approvedAt: string | null
   approvedBy: { id: string; name: string } | null
   reviewerComment: string | null
+}
+
+export interface ApprovedFilters {
+  projectId?: string
+  department?: Department
+  changeType?: ChangeType
+  from?: string
+  to?: string
 }
 
 export async function listReviews(filters: ReviewFilters): Promise<{ items: ReviewListItem[]; counts: ReviewCounts }> {
@@ -82,6 +98,9 @@ export async function decideChange(id: string, decision: 'APPROVED' | 'REJECTED'
   return (await api.patch(`/changes/${id}/decision`, { decision, comment: comment.trim() || undefined })).data.data
 }
 
-export async function listApprovedChanges(): Promise<ApprovedChange[]> {
-  return (await api.get('/changes/approved')).data.data
+// The server only ever returns APPROVED changes from the caller's organisation;
+// these filters just narrow that set.
+export async function listApprovedChanges(filters: ApprovedFilters = {}): Promise<ApprovedChange[]> {
+  const params = Object.fromEntries(Object.entries(filters).filter(([, v]) => v))
+  return (await api.get('/changes/approved', { params })).data.data
 }

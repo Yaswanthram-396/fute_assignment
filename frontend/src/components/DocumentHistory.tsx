@@ -1,104 +1,89 @@
+import { ChevronDown, FileText } from 'lucide-react'
 import { useState } from 'react'
 import { errorMessage } from '../api/client'
 import { getDocument, type DocumentDetail, type DocumentSummary } from '../api/projects'
 import { formatBytes, formatDateTime } from '../lib/format'
+import { Badge } from './Badge'
+import { EmptyState } from './ui/feedback'
+import { Section } from './ui/PageHeader'
 
 export function DocumentHistory({ documents }: { documents: DocumentSummary[] }) {
-  const [openId, setOpenId] = useState<string | null>(null)
+  return (
+    <Section flush title="Version history" description="Newest first. A version is never overwritten.">
+      {documents.length === 0 ? (
+        <EmptyState icon={FileText} title="No documents yet">
+          Upload the first version of this project's document to start its history.
+        </EmptyState>
+      ) : (
+        <ol className="divide-y divide-line">
+          {documents.map((d, i) => (
+            <DocumentVersionItem key={d.id} doc={d} latest={i === 0} />
+          ))}
+        </ol>
+      )}
+    </Section>
+  )
+}
+
+// One version: its number, file details, who uploaded it, and its extracted text on demand.
+export function DocumentVersionItem({ doc, latest }: { doc: DocumentSummary; latest: boolean }) {
+  const [open, setOpen] = useState(false)
   const [detail, setDetail] = useState<DocumentDetail | null>(null)
   const [error, setError] = useState<string | null>(null)
 
-  async function toggle(id: string) {
-    if (openId === id) {
-      setOpenId(null)
-      return
-    }
-    setOpenId(id)
-    setDetail(null)
-    setError(null)
-    try {
-      setDetail(await getDocument(id))
-    } catch (e) {
-      setError(errorMessage(e, 'Could not load the document'))
+  async function toggle() {
+    const next = !open
+    setOpen(next)
+    if (next && !detail) {
+      setError(null)
+      try {
+        setDetail(await getDocument(doc.id))
+      } catch (e) {
+        setError(errorMessage(e, 'Could not load the document'))
+      }
     }
   }
 
   return (
-    <section className="rounded-lg border border-slate-200 bg-white">
-      <div className="border-b border-slate-100 px-5 py-4">
-        <h2 className="text-sm font-semibold">Version history</h2>
+    <li className="px-5 py-4">
+      <div className="flex items-start gap-4">
+        <span
+          className={`flex size-10 shrink-0 items-center justify-center rounded-lg text-sm font-semibold ${
+            latest ? 'bg-brand text-white' : 'bg-soft text-brand'
+          }`}
+        >
+          v{doc.versionNumber}
+        </span>
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="break-all text-sm font-medium">{doc.fileName}</span>
+            {latest && <Badge tone="green">Latest</Badge>}
+          </div>
+          <p className="mt-0.5 text-xs text-muted">
+            {doc.fileType} · {formatBytes(doc.sizeBytes)} · uploaded by {doc.uploadedBy.name} · {formatDateTime(doc.createdAt)}
+          </p>
+        </div>
+        <button
+          onClick={() => void toggle()}
+          aria-expanded={open}
+          className="inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1 text-xs font-medium text-brand hover:bg-soft"
+        >
+          {open ? 'Hide text' : 'View text'}
+          <ChevronDown className={`size-3.5 transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
+        </button>
       </div>
 
-      {documents.length === 0 ? (
-        <p className="px-5 py-4 text-sm text-slate-500">No documents uploaded yet.</p>
-      ) : (
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-sm">
-            <thead className="text-xs uppercase tracking-wide text-slate-500">
-              <tr>
-                <th className="px-5 py-2 font-medium">Version</th>
-                <th className="px-3 py-2 font-medium">File</th>
-                <th className="px-3 py-2 font-medium">Uploaded by</th>
-                <th className="px-3 py-2 font-medium">Uploaded</th>
-                <th className="px-5 py-2" />
-              </tr>
-            </thead>
-            <tbody>
-              {documents.map((d) => (
-                <DocumentRow key={d.id} d={d} open={openId === d.id} onToggle={() => void toggle(d.id)} detail={detail} error={error} />
-              ))}
-            </tbody>
-          </table>
+      {open && (
+        <div className="mt-3 pl-14">
+          {error && <p className="text-sm text-danger">{error}</p>}
+          {!error && !detail && <p className="text-sm text-muted">Loading…</p>}
+          {detail && (
+            <pre className="scroll-thin max-h-72 overflow-auto whitespace-pre-wrap rounded-lg border border-line bg-canvas p-3 text-xs leading-5 text-ink">
+              {detail.content}
+            </pre>
+          )}
         </div>
       )}
-    </section>
-  )
-}
-
-function DocumentRow({
-  d,
-  open,
-  onToggle,
-  detail,
-  error,
-}: {
-  d: DocumentSummary
-  open: boolean
-  onToggle: () => void
-  detail: DocumentDetail | null
-  error: string | null
-}) {
-  return (
-    <>
-      <tr className="border-t border-slate-100 align-top">
-        <td className="px-5 py-3">
-          <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-semibold text-slate-700">v{d.versionNumber}</span>
-        </td>
-        <td className="px-3 py-3">
-          <div className="break-all font-medium">{d.fileName}</div>
-          <div className="text-xs text-slate-500">{d.fileType} · {formatBytes(d.sizeBytes)}</div>
-        </td>
-        <td className="px-3 py-3">{d.uploadedBy.name}</td>
-        <td className="whitespace-nowrap px-3 py-3 text-slate-600">{formatDateTime(d.createdAt)}</td>
-        <td className="px-5 py-3 text-right">
-          <button onClick={onToggle} className="text-sm text-slate-700 underline-offset-2 hover:underline">
-            {open ? 'Hide' : 'View text'}
-          </button>
-        </td>
-      </tr>
-      {open && (
-        <tr className="bg-slate-50">
-          <td colSpan={5} className="px-5 py-3">
-            {error && <p className="text-sm text-red-700">{error}</p>}
-            {!error && !detail && <p className="text-sm text-slate-500">Loading…</p>}
-            {detail && detail.id === d.id && (
-              <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded border border-slate-200 bg-white p-3 text-xs text-slate-800">
-                {detail.content}
-              </pre>
-            )}
-          </td>
-        </tr>
-      )}
-    </>
+    </li>
   )
 }

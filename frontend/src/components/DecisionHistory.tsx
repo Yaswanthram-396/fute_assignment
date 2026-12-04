@@ -1,32 +1,36 @@
+import { History } from 'lucide-react'
 import type { DecisionEntry } from '../api/projects'
-import { formatDateTime } from '../lib/format'
+import { formatDateTime, initials } from '../lib/format'
 import { Badge } from './Badge'
+import { Section } from './ui/PageHeader'
 
 // Read-only audit trail. There is deliberately no edit or delete control.
 export function DecisionHistory({ history }: { history: DecisionEntry[] }) {
   return (
-    <section className="rounded-lg border border-slate-200 bg-white p-5" aria-label="Decision history">
-      <h2 className="text-sm font-semibold">Decision history</h2>
+    <Section title="Decision history" description="Recorded permanently. Decisions cannot be edited.">
       {history.length === 0 ? (
-        <p className="mt-2 text-sm text-slate-500">No decision has been made yet.</p>
+        <p className="flex items-center gap-2 text-sm text-muted">
+          <History className="size-4 text-sage" aria-hidden /> No decision has been made yet.
+        </p>
       ) : (
-        <ul className="mt-3 divide-y divide-slate-100">
+        <ul className="space-y-4">
           {history.map((h, i) => (
-            <li key={h.id ?? i} className="py-3 first:pt-0 last:pb-0">
-              <div className="flex flex-wrap items-center gap-2 text-sm">
-                <Badge tone={h.decision === 'APPROVED' ? 'green' : 'red'}>
-                  {h.decision === 'APPROVED' ? 'Approved' : 'Rejected'}
-                </Badge>
-                <span className="font-medium">{h.reviewer.name}</span>
-                <span className="text-slate-500">{formatDateTime(h.createdAt)}</span>
+            <li key={h.id ?? i} className="flex gap-3">
+              <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-sage-soft text-xs font-semibold text-brand">
+                {initials(h.reviewer.name)}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-sm font-medium">{h.reviewer.name}</span>
+                  <Badge tone={h.decision === 'APPROVED' ? 'green' : 'red'}>{h.decision === 'APPROVED' ? 'Approved' : 'Rejected'}</Badge>
+                </div>
+                <p className="text-xs text-muted">{formatDateTime(h.createdAt)}</p>
+                <p className="mt-1.5 text-sm text-ink">{h.comment ? h.comment : <span className="text-muted">No comment left.</span>}</p>
               </div>
-              <p className="mt-2 text-sm text-slate-700">
-                {h.comment ? h.comment : <span className="text-slate-400">No comment left.</span>}
-              </p>
             </li>
           ))}
         </ul>
       )}
-    </section>
+    </Section>
   )
 }

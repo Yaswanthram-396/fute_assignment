@@ -1,1 +1,80 @@
 ﻿@import "tailwindcss";
+@import "@fontsource-variable/inter";
+
+/*
+  Design tokens. Every colour in the app comes from here, so the whole product
+  can be re-themed in one place. Tailwind turns each --color-* into utilities,
+  e.g. bg-canvas, text-ink, border-line, bg-brand.
+*/
+@theme {
+  --font-sans: "Inter Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* Surfaces */
+  --color-canvas: #f7f7f2; /* page background */
+  --color-surface: #ffffff; /* cards, tables, panels */
+  --color-soft: #f1f4ee; /* quiet green wash: hover rows, table headers */
+  --color-line: #e5e9e2; /* borders and dividers */
+
+  /* Brand */
+  --color-brand: #244c3a; /* primary green */
+  --color-brand-hover: #1b3a2c;
+  --color-sage: #849783; /* secondary */
+  --color-sage-soft: #e6ece3;
+  --color-accent: #c47b58; /* terracotta */
+  --color-accent-soft: #f8ece4;
+  --color-accent-ink: #94512f; /* readable terracotta on its soft background */
+
+  /* Text */
+  --color-ink: #252b27;
+  --color-muted: #727a73;
+
+  /* Feedback (kept in the same muted family as the palette) */
+  --color-danger: #a63d2f;
+  --color-danger-hover: #8c3226;
+  --color-danger-soft: #fbece9;
+
+  --radius-card: 0.75rem;
+  --shadow-card: 0 1px 2px rgb(37 43 39 / 0.04);
+  --shadow-pop: 0 8px 24px rgb(37 43 39 / 0.12);
+}
+
+@layer base {
+  html {
+    background: var(--color-canvas);
+  }
+  body {
+    @apply bg-canvas font-sans text-sm leading-6 text-ink antialiased;
+  }
+  h1,
+  h2,
+  h3 {
+    @apply tracking-tight;
+  }
+  /* One consistent, visible keyboard focus ring everywhere. */
+  :where(a, button, input, select, textarea, summary, [tabindex]):focus-visible {
+    @apply outline-2 outline-offset-2 outline-brand;
+  }
+  ::selection {
+    background: var(--color-sage-soft);
+  }
+  /* Native <dialog> modals */
+  dialog::backdrop {
+    background: rgb(37 43 39 / 0.45);
+  }
+}
+
+@layer utilities {
+  .skeleton {
+    @apply animate-pulse rounded bg-line/70;
+  }
+  .scroll-thin {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line) transparent;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse {
+    animation: none;
+  }
+}

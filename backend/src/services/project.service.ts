@@ -21,13 +21,20 @@ const projectSelect = {
   description: true,
   createdAt: true,
   _count: { select: { documents: true } },
+  // Newest document = latest version. Its upload time is the project's "last updated".
+  documents: { select: { versionNumber: true, createdAt: true }, orderBy: { versionNumber: 'desc' }, take: 1 },
 } as const;
 
 type ProjectRow = Prisma.ProjectGetPayload<{ select: typeof projectSelect }>;
 
 function toDto(p: ProjectRow) {
-  const { _count, ...rest } = p;
-  return { ...rest, documentCount: _count.documents };
+  const { _count, documents, ...rest } = p;
+  return {
+    ...rest,
+    documentCount: _count.documents,
+    latestVersion: documents[0]?.versionNumber ?? null,
+    lastUpdated: documents[0]?.createdAt ?? p.createdAt,
+  };
 }
 
 export async function listProjects(organisationId: string) {

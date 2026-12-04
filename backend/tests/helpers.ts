@@ -100,6 +100,7 @@ export async function uploadText(token: string, projectId: string, fileName: str
 export async function deleteProjects(projectIds: string[]) {
   const docs = await prisma.document.findMany({ where: { projectId: { in: projectIds } }, select: { storageKey: true } });
   for (const d of docs) await fileStorage.remove(d.storageKey);
+  await prisma.notification.deleteMany({ where: { change: { comparison: { projectId: { in: projectIds } } } } });
   await prisma.approval.deleteMany({ where: { change: { comparison: { projectId: { in: projectIds } } } } });
   await prisma.change.deleteMany({ where: { comparison: { projectId: { in: projectIds } } } });
   await prisma.comparison.deleteMany({ where: { projectId: { in: projectIds } } });

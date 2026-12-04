@@ -1,6 +1,12 @@
-import { useRef, useState, type FormEvent } from 'react'
+import { FileText, UploadCloud, X } from 'lucide-react'
+import { useRef, useState, type DragEvent } from 'react'
 import { errorMessage } from '../api/client'
 import { MAX_UPLOAD_MB, uploadDocument, type DocumentSummary } from '../api/projects'
+import { formatBytes } from '../lib/format'
+import { Button } from './ui/Button'
+import { Alert } from './ui/feedback'
+import { Section } from './ui/PageHeader'
+import { useToast } from './ui/Toast'
 
 const ACCEPTED = ['.txt', '.pdf']
 
@@ -10,75 +16,120 @@ function precheck(file: File): string | null {
   const ext = file.name.slice(file.name.lastIndexOf('.')).toLowerCase()
   if (!ACCEPTED.includes(ext)) return 'Only .txt and text-based .pdf files are supported.'
   if (file.size === 0) return 'That file is empty.'
-  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return `File is larger than ${MAX_UPLOAD_MB} MB.`
+  if (file.size > MAX_UPLOAD_MB * 1024 * 1024) return `That file is larger than ${MAX_UPLOAD_MB} MB.`
   return null
 }
 
-export function DocumentUpload({
-  projectId,
-  onUploaded,
-}: {
-  projectId: string
-  onUploaded: (doc: DocumentSummary) => void
-}) {
+export function DocumentUpload({ projectId, onUploaded }: { projectId: string; onUploaded: (doc: DocumentSummary) => void }) {
+  const { notify } = useToast()
   const inputRef = useRef<HTMLInputElement>(null)
   const [file, setFile] = useState<File | null>(null)
   const [error, setError] = useState<string | null>(null)
-  const [success, setSuccess] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [progress, setProgress] = useState<number | null>(null) // null = not uploading
+  const [dragging, setDragging] = useState(false)
+  const busy = progress !== null
 
   function choose(f: File | null) {
-    setSuccess(null)
     setFile(f)
     setError(f ? precheck(f) : null)
   }
 
-  async function submit(e: FormEvent) {
+  function onDrop(e: DragEvent) {
     e.preventDefault()
-    if (!file || busy) return
+    setDragging(false)
+    if (!busy) choose(e.dataTransfer.files?.[0] ?? null)
+  }
+
+  async function submit() {
+    if (!file || busy || precheck(file)) return
     setError(null)
-    setSuccess(null)
-    setBusy(true)
+    setProgress(0)
     try {
-      const doc = await uploadDocument(projectId, file)
-      setSuccess(`Uploaded "${doc.fileName}" as version ${doc.versionNumber}.`)
+      const doc = await uploadDocument(projectId, file, setProgress)
+      notify('success', `Uploaded “${doc.fileName}” as version ${doc.versionNumber}.`)
       setFile(null)
       if (inputRef.current) inputRef.current.value = ''
       onUploaded(doc)
     } catch (err) {
       setError(errorMessage(err, 'Upload failed. Please try again.'))
     } finally {
-      setBusy(false)
+      setProgress(null)
     }
   }
 
   return (
-    <form onSubmit={submit} className="rounded-lg border border-slate-200 bg-white p-5">
-      <h2 className="text-sm font-semibold">Upload a new version</h2>
-      <p className="mt-1 text-xs text-slate-500">
-        TXT or text-based PDF, up to {MAX_UPLOAD_MB} MB. Each upload becomes the next version; earlier versions are kept.
-      </p>
+    <Section title="Upload a new version" description={`TXT or text-based PDF, up to ${MAX_UPLOAD_MB} MB. Earlier versions are always kept.`}>
+      <input
+        ref={inputRef}
+        type="file"
+        accept=".txt,.pdf,text/plain,application/pdf"
+        aria-label="Document file"
+        className="sr-only"
+        tabIndex={-1}
+        onChange={(e) => choose(e.target.files?.[0] ?? null)}
+      />
 
-      <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
-        <input
-          ref={inputRef}
-          type="file"
-          accept=".txt,.pdf,text/plain,application/pdf"
-          aria-label="Document file"
-          onChange={(e) => choose(e.target.files?.[0] ?? null)}
-          className="block w-full text-sm text-slate-600 file:mr-3 file:rounded file:border file:border-slate-300 file:bg-white file:px-3 file:py-1.5 file:text-sm file:text-slate-700 hover:file:bg-slate-100"
-        />
+      {!file ? (
         <button
-          type="submit"
-          disabled={!file || busy || precheck(file) !== null}
-          className="shrink-0 rounded bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+          type="button"
+          onClick={() => inputRef.current?.click()}
+          onDragOver={(e) => {
+            e.preventDefault()
+            setDragging(true)
+          }}
+          onDragLeave={() => setDragging(false)}
+          onDrop={onDrop}
+          className={`flex w-full flex-col items-center rounded-xl border-2 border-dashed px-4 py-8 text-center transition-colors ${
+            dragging ? 'border-brand bg-soft' : 'border-line hover:border-sage hover:bg-soft/50'
+          }`}
         >
-          {busy ? 'Uploading…' : 'Upload'}
+          <UploadCloud className="size-8 text-sage" aria-hidden />
+          <span className="mt-3 text-sm font-medium text-ink">Drop a file here, or browse</span>
+          <span className="mt-1 text-xs text-muted">.txt or .pdf · max {MAX_UPLOAD_MB} MB</span>
         </button>
-      </div>
+      ) : (
+        <div className="flex items-center gap-3 rounded-xl border border-line bg-soft/50 p-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-surface text-sage">
+            <FileText className="size-5" aria-hidden />
+          </span>
+          <div className="min-w-0 flex-1">
+            <p className="truncate text-sm font-medium">{file.name}</p>
+            <p className="text-xs text-muted">{formatBytes(file.size)}</p>
+          </div>
+          {!busy && (
+            <button
+              type="button"
+              onClick={() => {
+                choose(null)
+                if (inputRef.current) inputRef.current.value = ''
+              }}
+              aria-label="Remove selected file"
+              className="rounded-lg p-1.5 text-muted hover:bg-surface hover:text-ink"
+            >
+              <X className="size-4" />
+            </button>
+          )}
+        </div>
+      )}
 
-      {error && <p role="alert" className="mt-3 rounded bg-red-50 px-3 py-2 text-sm text-red-700">{error}</p>}
-      {success && <p role="status" className="mt-3 rounded bg-green-50 px-3 py-2 text-sm text-green-700">{success}</p>}
-    </form>
+      {busy && (
+        <div className="mt-4" role="status" aria-live="polite">
+          <div className="h-1.5 overflow-hidden rounded-full bg-line">
+            <div className="h-full rounded-full bg-brand transition-[width] duration-200" style={{ width: `${progress}%` }} />
+          </div>
+          <p className="mt-1.5 text-xs text-muted">{progress < 100 ? `Uploading… ${progress}%` : 'Upload complete. Checking the document…'}</p>
+        </div>
+      )}
+
+      {error && (
+        <div className="mt-4">
+          <Alert tone="error">{error}</Alert>
+        </div>
+      )}
+
+      <Button onClick={() => void submit()} disabled={!file || !!precheck(file)} loading={busy} className="mt-4 w-full">
+        {busy ? 'Uploading…' : 'Upload as next version'}
+      </Button>
+    </Section>
   )
 }

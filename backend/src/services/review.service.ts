@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { AppError, forbidden, notFound } from '../lib/errors';
 import { prisma } from '../lib/prisma';
 import { DEPARTMENTS } from './ai/types';
+import { notifyApproval } from './notification.service';
 
 // ---------------------------------------------------------------------------
 // Input schemas
@@ -18,7 +19,9 @@ export const reviewFilterSchema = z.object({
   to: dateOnly.optional(),
 });
 
-export const approvedFilterSchema = reviewFilterSchema.omit({ status: true });
+export const approvedFilterSchema = reviewFilterSchema
+  .omit({ status: true })
+  .extend({ changeType: z.enum(['CHANGED', 'ADDED', 'REMOVED']).optional() });
 
 // The only things a client may send. Reviewer and organisation always come from
 // the authenticated session; any extra field in the body is dropped by zod.
@@ -195,6 +198,7 @@ export async function listApproved(organisationId: string, rawFilters: unknown) 
       organisationId,
       status: 'APPROVED',
       ...(f.department && { affectedDepartment: f.department }),
+      ...(f.changeType && { changeType: f.changeType }),
       ...(f.projectId && { comparison: { projectId: f.projectId } }),
       ...(approvedAt && { approvals: { some: { decision: 'APPROVED', createdAt: approvedAt } } }),
     },
@@ -242,7 +246,16 @@ export async function decide(auth: { organisationId: string; userId: string }, c
   // Ownership comes from the database, scoped to the session's organisation.
   const change = await prisma.change.findFirst({
     where: { id: changeId, organisationId: auth.organisationId },
-    select: { status: true, comparison: { select: { createdById: true } } },
+    select: {
+      id: true,
+      organisationId: true,
+      status: true,
+      affectedDepartment: true,
+      fieldName: true,
+      oldValue: true,
+      newValue: true,
+      comparison: { select: { createdById: true, project: { select: { name: true } } } },
+    },
   });
   if (!change) throw notFound('Change not found');
 
@@ -274,6 +287,11 @@ export async function decide(auth: { organisationId: string; userId: string }, c
         comment: input.comment ?? null,
       },
     });
+    // Same transaction again: either the change is approved AND the relevant
+    // users are notified, or neither happens. Rejections notify nobody.
+    if (input.decision === 'APPROVED') {
+      await notifyApproval(tx, { ...change, projectName: change.comparison.project.name });
+    }
   });
 
   return getReview(auth.organisationId, changeId);

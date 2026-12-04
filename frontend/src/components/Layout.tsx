@@ -1,42 +1,51 @@
-import { Navigate, Outlet } from 'react-router-dom'
+import { useEffect, useState } from 'react'
+import { Navigate, Outlet, useLocation } from 'react-router-dom'
 import { useAuth } from '../auth/AuthContext'
-import { ROLE_LABEL } from '../auth/types'
+import { NotificationsProvider } from '../notifications/NotificationsContext'
+import { AppSidebar } from './shell/AppSidebar'
+import { TopNavigation } from './shell/TopNavigation'
+import { Skeleton } from './ui/feedback'
 
+// The shell every signed-in page shares: sidebar, top bar and a centred content
+// column. Only the navigation items differ by role.
 export function Layout() {
-  const { user, status, logout } = useAuth()
+  const { user, status } = useAuth()
+  const [menuOpen, setMenuOpen] = useState(false)
+  const { pathname } = useLocation()
+
+  // Close the mobile menu after navigating, and when Escape is pressed.
+  useEffect(() => setMenuOpen(false), [pathname])
+  useEffect(() => {
+    if (!menuOpen) return
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false)
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [menuOpen])
+
   if (status === 'loading') {
-    return <div className="flex min-h-screen items-center justify-center text-sm text-slate-500">Loading…</div>
+    return (
+      <div className="min-h-screen p-8" role="status" aria-label="Loading">
+        <Skeleton className="h-8 w-48" />
+        <Skeleton className="mt-6 h-40 w-full" />
+      </div>
+    )
   }
   if (!user) return <Navigate to="/login" replace />
 
-
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      <header className="border-b border-slate-200 bg-white">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-4 py-3">
-          <div className="flex items-center gap-3">
-            <span className="text-base font-semibold">Project Change Desk</span>
-            <span className="rounded bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-600">
-              {user.organisation.name}
-            </span>
-          </div>
-          <div className="flex items-center gap-4 text-sm">
-            <div className="text-right leading-tight">
-              <div className="font-medium">{user.name}</div>
-              <div className="text-xs text-slate-500">{ROLE_LABEL[user.role]}</div>
-            </div>
-            <button
-              onClick={() => void logout()}
-              className="rounded border border-slate-300 px-3 py-1.5 text-slate-700 hover:bg-slate-100"
-            >
-              Sign out
-            </button>
-          </div>
+    <NotificationsProvider>
+      <div className="min-h-screen">
+        <a href="#content" className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-surface focus:px-3 focus:py-2 focus:shadow-pop">
+          Skip to content
+        </a>
+        <AppSidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
+        <div className="lg:pl-64">
+          <TopNavigation onMenu={() => setMenuOpen(true)} />
+          <main id="content" className="mx-auto w-full max-w-6xl px-4 py-8 sm:px-6 lg:px-8">
+            <Outlet />
+          </main>
         </div>
-      </header>
-      <main className="mx-auto max-w-5xl px-4 py-8">
-        <Outlet />
-      </main>
-    </div>
+      </div>
+    </NotificationsProvider>
   )
 }

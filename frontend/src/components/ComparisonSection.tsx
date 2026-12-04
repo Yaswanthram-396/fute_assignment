@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
+import { ArrowRight, GitCompareArrows, History, Sparkles } from 'lucide-react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { errorMessage } from '../api/client'
 import {
   compareVersions,
@@ -12,9 +13,14 @@ import {
 import { formatDateTime } from '../lib/format'
 import { Badge } from './Badge'
 import { ComparisonResult, STATUS_LABEL, STATUS_TONE } from './ComparisonResult'
+import { Button } from './ui/Button'
+import { Alert, EmptyState } from './ui/feedback'
+import { Field, Select } from './ui/forms'
+import { Section } from './ui/PageHeader'
+import { useToast } from './ui/Toast'
 
 // Designers pick two versions and run the comparison; Reviewers see the same
-// results read-only. Approval comes in a later phase and is not part of this screen yet.
+// results read-only. Deciding on the changes happens on the Reviews screens.
 export function ComparisonSection({
   projectId,
   documents,
@@ -24,12 +30,14 @@ export function ComparisonSection({
   documents: DocumentSummary[] // newest first
   canCompare: boolean
 }) {
-  const [history, setHistory] = useState<ComparisonSummary[]>([])
+  const { notify } = useToast()
+  const [history, setHistory] = useState<ComparisonSummary[] | null>(null)
   const [selected, setSelected] = useState<ComparisonDetail | null>(null)
   const [oldId, setOldId] = useState('')
   const [newId, setNewId] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const resultRef = useRef<HTMLDivElement>(null)
 
   const refreshHistory = useCallback(async () => {
     try {
@@ -58,11 +66,22 @@ export function ComparisonSection({
   const newDoc = documents.find((d) => d.id === newId)
   const orderOk = !!oldDoc && !!newDoc && newDoc.versionNumber > oldDoc.versionNumber
 
+  function show(c: ComparisonDetail) {
+    setSelected(c)
+    setTimeout(() => resultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50)
+  }
+
   async function run(action: () => Promise<ComparisonDetail>) {
     setBusy(true)
     setError(null)
     try {
-      setSelected(await action())
+      const c = await action()
+      show(c)
+      if (c.status === 'COMPLETED') {
+        notify('success', c.changes.length === 0 ? 'Comparison complete: no differences found.' : `Comparison complete: ${c.changes.length} ${c.changes.length === 1 ? 'change' : 'changes'} sent for review.`)
+      } else if (c.status === 'FAILED') {
+        notify('error', 'The comparison failed. Your documents are safe and you can retry.')
+      }
     } catch (e) {
       setError(errorMessage(e, 'The comparison request failed. Please try again.'))
     } finally {
@@ -74,7 +93,7 @@ export function ComparisonSection({
   async function open(id: string) {
     setError(null)
     try {
-      setSelected(await getComparison(id))
+      show(await getComparison(id))
     } catch (e) {
       setError(errorMessage(e, 'Could not load the comparison'))
     }
@@ -83,122 +102,117 @@ export function ComparisonSection({
   return (
     <div className="space-y-6">
       {canCompare && (
-        <section className="rounded-lg border border-slate-200 bg-white p-5">
-          <h2 className="text-sm font-semibold">Compare versions</h2>
-          <p className="mt-1 text-xs text-slate-500">
-            Differences are detected from the documents themselves; AI then explains what each one means for other departments.
-          </p>
-
+        <Section
+          title="Compare versions"
+          description="Differences are detected from the documents themselves. AI then explains what each one means for other departments."
+        >
           {documents.length < 2 ? (
-            <p className="mt-4 text-sm text-slate-600">Upload at least two versions to compare them.</p>
+            <EmptyState icon={GitCompareArrows} title="Upload at least two versions">
+              A comparison needs an older and a newer version of the document.
+            </EmptyState>
           ) : (
             <>
-              <div className="mt-4 grid gap-3 sm:grid-cols-2">
-                <VersionSelect label="Older version" value={oldId} onChange={setOldId} documents={documents} disabled={busy} />
-                <VersionSelect label="Newer version" value={newId} onChange={setNewId} documents={documents} disabled={busy} />
+              <div className="grid items-end gap-3 sm:grid-cols-[1fr_auto_1fr]">
+                <Field label="Older version">
+                  <VersionSelect value={oldId} onChange={setOldId} documents={documents} disabled={busy} />
+                </Field>
+                <ArrowRight className="mb-3 hidden size-5 text-sage sm:block" aria-hidden />
+                <Field label="Newer version">
+                  <VersionSelect value={newId} onChange={setNewId} documents={documents} disabled={busy} />
+                </Field>
               </div>
 
-              <p className="mt-3 text-sm text-slate-700">
-                {oldDoc && newDoc ? (
-                  <>
-                    Comparing <strong>v{oldDoc.versionNumber}</strong> ({oldDoc.fileName}) → <strong>v{newDoc.versionNumber}</strong> ({newDoc.fileName})
-                  </>
-                ) : (
-                  'Choose two versions.'
-                )}
-              </p>
               {!orderOk && oldDoc && newDoc && (
-                <p className="mt-1 text-sm text-red-700">The newer version must have a higher version number than the older one.</p>
+                <p className="mt-3 text-sm text-danger">The newer version must have a higher version number than the older one.</p>
               )}
 
-              <div className="mt-4 flex items-center gap-3">
-                <button
+              <div className="mt-5 flex flex-wrap items-center gap-3">
+                <Button
                   onClick={() => void run(() => compareVersions(projectId, oldId, newId))}
-                  disabled={busy || !orderOk}
-                  className="rounded bg-slate-900 px-4 py-1.5 text-sm font-medium text-white hover:bg-slate-800 disabled:opacity-50"
+                  disabled={!orderOk}
+                  loading={busy}
+                  icon={<Sparkles className="size-4" />}
                 >
                   {busy ? 'Comparing…' : 'Compare versions'}
-                </button>
+                </Button>
                 {busy && (
-                  <span role="status" className="text-sm text-slate-600">
+                  <span role="status" className="text-sm text-muted">
                     Analysing changes. This can take up to a minute.
                   </span>
                 )}
               </div>
             </>
           )}
-        </section>
+        </Section>
       )}
 
-      {error && <p role="alert" className="rounded bg-red-50 px-4 py-3 text-sm text-red-700">{error}</p>}
+      {error && <Alert>{error}</Alert>}
 
-      {selected && (
-        <ComparisonResult
-          comparison={selected}
-          canRetry={canCompare}
-          retrying={busy}
-          onRetry={() => void run(() => retryComparison(selected.id))}
-        />
-      )}
+      <div ref={resultRef} className="scroll-mt-24">
+        {selected && (
+          <ComparisonResult
+            comparison={selected}
+            canRetry={canCompare}
+            retrying={busy}
+            onRetry={() => void run(() => retryComparison(selected.id))}
+          />
+        )}
+      </div>
 
-      <section className="rounded-lg border border-slate-200 bg-white">
-        <div className="border-b border-slate-100 px-5 py-4">
-          <h2 className="text-sm font-semibold">Comparison history</h2>
-        </div>
-        {history.length === 0 ? (
-          <p className="px-5 py-4 text-sm text-slate-500">No comparisons yet.</p>
+      <Section flush title="Comparison history" description="Select a comparison to see its changes and their review status.">
+        {history === null ? (
+          <p className="px-5 py-4 text-sm text-muted">Loading…</p>
+        ) : history.length === 0 ? (
+          <EmptyState icon={History} title="No comparisons yet">
+            {canCompare ? 'Compare two versions above and the result will be kept here.' : 'Comparisons run by the design team will appear here.'}
+          </EmptyState>
         ) : (
-          <ul className="divide-y divide-slate-100">
+          <ul className="divide-y divide-line">
             {history.map((c) => (
-              <li key={c.id} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 text-sm">
-                <div className="flex flex-wrap items-center gap-3">
-                  <span className="font-medium">
+              <li key={c.id} className={`flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 ${selected?.id === c.id ? 'bg-soft/60' : ''}`}>
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                  <span className="text-sm font-medium">
                     v{c.oldDocument.versionNumber} → v{c.newDocument.versionNumber}
                   </span>
                   <Badge tone={STATUS_TONE[c.status]}>{STATUS_LABEL[c.status]}</Badge>
-                  {c.status === 'COMPLETED' && <span className="text-slate-500">{c.changeCount} {c.changeCount === 1 ? 'change' : 'changes'}</span>}
-                  <span className="text-xs text-slate-500">{formatDateTime(c.createdAt)}</span>
+                  {c.status === 'COMPLETED' && (
+                    <span className="text-xs text-muted">
+                      {c.changeCount} {c.changeCount === 1 ? 'change' : 'changes'}
+                    </span>
+                  )}
+                  <span className="text-xs text-muted">{formatDateTime(c.createdAt)}</span>
                 </div>
-                <button onClick={() => void open(c.id)} className="text-slate-700 underline-offset-2 hover:underline">
-                  View
-                </button>
+                <Button variant="secondary" size="sm" onClick={() => void open(c.id)}>
+                  View result
+                </Button>
               </li>
             ))}
           </ul>
         )}
-      </section>
+      </Section>
     </div>
   )
 }
 
 function VersionSelect({
-  label,
   value,
   onChange,
   documents,
   disabled,
+  ...rest
 }: {
-  label: string
   value: string
   onChange: (id: string) => void
   documents: DocumentSummary[]
   disabled: boolean
 }) {
   return (
-    <label className="block text-sm">
-      <span className="text-xs uppercase tracking-wide text-slate-500">{label}</span>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        disabled={disabled}
-        className="mt-1 w-full rounded border border-slate-300 bg-white px-3 py-2 text-sm focus:border-slate-500 focus:outline-none"
-      >
-        {documents.map((d) => (
-          <option key={d.id} value={d.id}>
-            v{d.versionNumber} · {d.fileName}
-          </option>
-        ))}
-      </select>
-    </label>
+    <Select value={value} onChange={(e) => onChange(e.target.value)} disabled={disabled} {...rest}>
+      {documents.map((d) => (
+        <option key={d.id} value={d.id}>
+          v{d.versionNumber} · {d.fileName}
+        </option>
+      ))}
+    </Select>
   )
 }
