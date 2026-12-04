@@ -14,6 +14,11 @@ export const STATUS_TONE: Record<ComparisonStatus, 'amber' | 'green' | 'red'> = 
   FAILED: 'red',
 }
 
+function summarise(changes: { status: 'PENDING' | 'APPROVED' | 'REJECTED' }[]) {
+  const n = (s: string) => changes.filter((c) => c.status === s).length
+  return `${n('PENDING')} pending review, ${n('APPROVED')} approved, ${n('REJECTED')} rejected`
+}
+
 export function ComparisonResult({
   comparison,
   canRetry,
@@ -45,7 +50,7 @@ export function ComparisonResult({
           <p className="mt-3 text-sm text-slate-700">
             {comparison.changes.length === 0
               ? 'No differences were detected between these versions.'
-              : `${comparison.changes.length} ${comparison.changes.length === 1 ? 'change' : 'changes'} detected, awaiting review.`}
+              : `${comparison.changes.length} ${comparison.changes.length === 1 ? 'change' : 'changes'} detected: ${summarise(comparison.changes)}.`}
             {comparison.unchangedFields.length > 0 && (
               <span className="text-slate-500">
                 {' '}Unchanged: {comparison.unchangedFields.map((u) => `${u.field} (${u.value})`).join(', ')}.
@@ -78,7 +83,13 @@ export function ComparisonResult({
 
       {comparison.status === 'COMPLETED' &&
         comparison.changes.map((c) => (
-          <ChangeCard key={c.id} change={c} oldVersion={oldDoc.versionNumber} newVersion={newDoc.versionNumber} />
+          <ChangeCard
+            key={c.id}
+            change={c}
+            oldVersion={oldDoc.versionNumber}
+            newVersion={newDoc.versionNumber}
+            decision={c.approvals?.[0]}
+          />
         ))}
     </section>
   )

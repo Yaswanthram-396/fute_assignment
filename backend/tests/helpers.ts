@@ -2,6 +2,7 @@ import bcrypt from 'bcryptjs';
 import request from 'supertest';
 import { createApp } from '../src/app';
 import { prisma } from '../src/lib/prisma';
+import { AiError, type AnalysisRequest, type ChangeAnalyzer } from '../src/services/ai/types';
 import { fileStorage } from '../src/storage/fileStorage';
 
 export const app = createApp();
@@ -99,6 +100,7 @@ export async function uploadText(token: string, projectId: string, fileName: str
 export async function deleteProjects(projectIds: string[]) {
   const docs = await prisma.document.findMany({ where: { projectId: { in: projectIds } }, select: { storageKey: true } });
   for (const d of docs) await fileStorage.remove(d.storageKey);
+  await prisma.approval.deleteMany({ where: { change: { comparison: { projectId: { in: projectIds } } } } });
   await prisma.change.deleteMany({ where: { comparison: { projectId: { in: projectIds } } } });
   await prisma.comparison.deleteMany({ where: { projectId: { in: projectIds } } });
   await prisma.document.deleteMany({ where: { projectId: { in: projectIds } } });
@@ -110,6 +112,36 @@ export const CEDAR_V1 =
   'Project: Cedar Heights (fictional). Entrance facade: limestone. Clubhouse area: 1,200 sqm. Sales gallery opening: 15 March 2027. Apartment mix: 2 and 3 BHK.';
 export const CEDAR_V2 =
   'Project: Cedar Heights (fictional). Entrance facade: terracotta. Clubhouse area: 1,350 sqm. Sales gallery opening: 22 March 2027. Apartment mix: 2 and 3 BHK.';
+
+// A stand-in for OpenAI. Records every call and returns analyses for whatever
+// changes it is given, mapping fields to departments like a sensible model would.
+export class FakeAnalyzer implements ChangeAnalyzer {
+  calls: AnalysisRequest[] = [];
+  delayMs = 0;
+  behaviour: 'ok' | 'timeout' | 'malformed' | 'invented' | 'sneaky-values' = 'ok';
+
+  async analyze(req: AnalysisRequest) {
+    this.calls.push(req);
+    if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
+    if (this.behaviour === 'timeout') throw new AiError('AI_TIMEOUT', 'The AI service took too long to respond. Your documents are safe, please retry.');
+    if (this.behaviour === 'malformed') return { raw: { analyses: [{ fieldKey: req.changes[0].fieldKey, affectedDepartment: 'MARKETING' }] }, model: 'fake' };
+
+    const analyses = req.changes.map((c) => ({
+      fieldKey: c.fieldKey,
+      affectedDepartment: c.fieldKey.includes('gallery') ? 'SALES' : 'MARKETING',
+      businessImpact: `${c.fieldName} changed, which may affect customer-facing material.`,
+      suggestedAction: `Review materials that mention the ${c.fieldName.toLowerCase()}.`,
+      impactInferred: true,
+      confidence: 'MEDIUM',
+      uncertaintyNote: 'The impact is inferred from the change, not stated in the brief.',
+      ...(this.behaviour === 'sneaky-values' ? { oldValue: 'granite', newValue: 'glass' } : {}),
+    }));
+    if (this.behaviour === 'invented') {
+      analyses.push({ ...analyses[0], fieldKey: 'roof-colour' });
+    }
+    return { raw: { analyses }, model: 'fake-model', promptTokens: 100, completionTokens: 60 };
+  }
+}
 
 export async function uploadPdf(token: string, projectId: string, fileName: string, pdf: Buffer): Promise<string> {
   const res = await request(app)

@@ -61,6 +61,17 @@ const detailSelect = {
       uncertaintyNote: true,
       status: true,
       createdAt: true,
+      // At most one row (one decision per change). Lets the Designer see who
+      // decided and, for a rejection, why.
+      approvals: {
+        select: {
+          decision: true,
+          comment: true,
+          createdAt: true,
+          reviewer: { select: { id: true, name: true } },
+        },
+        take: 1,
+      },
     },
   },
 } satisfies Prisma.ComparisonSelect;

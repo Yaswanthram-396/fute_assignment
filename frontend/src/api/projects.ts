@@ -62,6 +62,15 @@ export type Department = 'MARKETING' | 'SALES' | 'OPERATIONS' | 'UNKNOWN'
 export type Confidence = 'HIGH' | 'MEDIUM' | 'LOW'
 export type ChangeStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
 
+// One reviewer decision on one change. Decisions are never edited or removed.
+export interface DecisionEntry {
+  id?: string
+  decision: 'APPROVED' | 'REJECTED'
+  comment: string | null
+  createdAt: string
+  reviewer: { id: string; name: string }
+}
+
 export interface Change {
   id: string
   fieldKey: string
@@ -79,6 +88,8 @@ export interface Change {
   uncertaintyNote: string | null
   status: ChangeStatus
   createdAt: string
+  // Present on a comparison detail: empty while pending, one entry once decided.
+  approvals?: DecisionEntry[]
 }
 
 interface DocumentRef {

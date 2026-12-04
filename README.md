@@ -159,6 +159,38 @@ Validation: both documents must exist in the caller's organisation (otherwise 40
 
 **Extraction limits**: PDFs wrap lines, so the extractor rejoins a line onto the previous one unless the previous line ended a sentence or the line starts a capitalised `Label:`. A label wrapped so its continuation is also capitalised ("Sales Gallery" / "Opening: ...") is misread, and a prose line directly after a field line with no full stop is absorbed into that field's value. Scanned PDFs are rejected at upload. A more flexible extractor can replace `fieldExtractor.ts` without touching the rest.
 
+## Reviewer approval workflow (Phase 5)
+
+A Reviewer works through the changes a comparison produced and approves or rejects each one. Only `APPROVED` changes are eligible for the approved-change feed.
+
+- **Reviewer dashboard** (`/reviewer`): Pending / Approved / Rejected tabs with counts, filters for project, department and comparison date, and a table of project, field, old → new, department, comparison date and status. Each row opens the change page (`/reviewer/changes/:id`) with both document versions, old and new values, evidence from each version, the AI impact analysis (marked *inferred* / confidence / uncertainty), the decision form and the decision history.
+- **Approve**: optional comment, inline confirmation. **Reject**: a comment is **required** (checked in the UI and again on the server), inline confirmation. Decisions are final.
+- **Designers** see the real status of each change on their comparison view, including who decided, when, and the rejection reason, but have no approval controls.
+
+**How a decision is made safely** (`backend/src/services/review.service.ts`):
+
+1. Role: `requireRole('REVIEWER')` on the route. Designer and Marketing get 403.
+2. Ownership: the change is loaded with `{ id, organisationId }` where the organisation comes from the session. Another organisation's change returns **404**, identical to a missing one, on detail, history and decision.
+3. Inputs: the body is parsed by zod and only `decision` and `comment` are read. A `reviewerId`, `organisationId` or `status` sent by the client is ignored; the reviewer is always `req.auth.userId`.
+4. One transaction: `updateMany({ where: { id, organisationId, status: 'PENDING' } })` must change exactly one row (compare-and-set), then the `approvals` row is inserted. If two decisions race, one wins and the other gets `409 ALREADY_DECIDED`. The audit row exists if and only if the status changed.
+5. Database backstops: `approvals.changeId` is **unique** (one decision per change) and a composite foreign key `(changeId, organisationId)` makes it impossible to store an approval under a different organisation than its change.
+
+**Decision history**: the `approvals` table is insert-only (change id, organisation id, reviewer id, decision, comment, timestamp). Nothing edits or deletes rows, and the UI has no such control. Reopening or reversing a decision is deliberately **not implemented**; it would need the unique constraint relaxed and a policy for who may do it.
+
+**Self-review rule**: a Reviewer cannot decide a change from a comparison they started themselves (`403`). Today roles are exclusive (Designers compare, Reviewers review), so this cannot trigger through the UI. It protects against a future role change or a user holding two roles, and is tested by creating a comparison owned by the reviewer. The trade-off: in a one-person organisation a combined designer/reviewer could never approve their own work. That is the point of a four-eyes rule, but make it a per-organisation setting if a client needs otherwise.
+
+| Method | Path                         | Roles                       | Notes                                                    |
+| ------ | ---------------------------- | --------------------------- | -------------------------------------------------------- |
+| GET    | `/api/reviews`               | REVIEWER                    | `?status=PENDING\|APPROVED\|REJECTED&projectId&department&from&to`; returns `{ items, counts }` |
+| GET    | `/api/reviews/:id`           | REVIEWER                    | full detail with project, versions and history           |
+| PATCH  | `/api/changes/:id/decision`  | REVIEWER                    | `{ decision: "APPROVED" \| "REJECTED", comment? }`; 409 if already decided |
+| GET    | `/api/changes/:id/history`   | REVIEWER, DESIGNER          | decisions for one change                                 |
+| GET    | `/api/changes/approved`      | any role                    | approved changes only (status fixed in code); `?projectId&department&from&to` (dates = approval date) |
+
+The list endpoint is `GET /api/reviews?status=PENDING` rather than a separate `/reviews/pending`, so one route serves all three tabs. There is no Marketing screen for the approved feed yet; the endpoint exists and is tested for it.
+
+**Manual walkthrough**: as `designer@alpha.test` upload both Cedar Heights files from `samples/` and compare them; sign in as `reviewer@alpha.test`, open the three pending changes, approve one and reject another (the comment box must be filled); check the decision history; sign back in as the Designer to see the statuses; as `reviewer@beta.test` the Alpha changes are not found, and a Designer or Marketing token calling `PATCH /api/changes/:id/decision` gets 403.
+
 ## Deployment notes
 
 Frontend and backend can be separate services. If they live on different sites set `COOKIE_SAMESITE=none`, `COOKIE_SECURE=true`, `CORS_ORIGINS=<frontend origin>` on the backend and `VITE_API_URL=<backend>/api` on the frontend. Run `npm run build && npm run db:deploy && npm start` for the backend.
@@ -166,5 +198,7 @@ Frontend and backend can be separate services. If they live on different sites s
 ## Known limitations (current phase)
 
 - No password reset or self-service signup (users are seeded).
-- Dashboards are placeholders.
+- The Designer and Marketing dashboards are still placeholders (Marketing's approved-change feed and notifications are not built).
+- Review decisions cannot be reopened or reversed.
+- The review list shows at most 200 changes per status; there is no pagination yet.
 - Cross-site cookie deployments (`SameSite=none`) would warrant an explicit CSRF token on `/auth/refresh` and `/auth/logout`.

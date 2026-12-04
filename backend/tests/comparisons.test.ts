@@ -3,9 +3,8 @@ import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { prisma } from '../src/lib/prisma';
 import { setChangeAnalyzer } from '../src/services/ai';
 import { OpenAiChangeAnalyzer } from '../src/services/ai/openaiChangeAnalyzer';
-import { AiError, type AnalysisRequest, type ChangeAnalyzer } from '../src/services/ai/types';
 import {
-  accounts, app, bearer, CEDAR_V1, CEDAR_V2, createProject, deleteProjects, ensureUser, loginAs, makePdf, uploadPdf, uploadText,
+  accounts, app, bearer, CEDAR_V1, CEDAR_V2, createProject, deleteProjects, ensureUser, FakeAnalyzer, loginAs, makePdf, uploadPdf, uploadText,
 } from './helpers';
 
 // Uses the real API and database but a fake analyzer: no OpenAI call, no key, no cost.
@@ -18,36 +17,6 @@ let reviewer: string;
 let marketing: string;
 let betaReviewer: string;
 let betaDesigner: string;
-
-// A stand-in for OpenAI. Records every call and returns analyses for whatever
-// changes it is given, mapping fields to departments like a sensible model would.
-class FakeAnalyzer implements ChangeAnalyzer {
-  calls: AnalysisRequest[] = [];
-  delayMs = 0;
-  behaviour: 'ok' | 'timeout' | 'malformed' | 'invented' | 'sneaky-values' = 'ok';
-
-  async analyze(req: AnalysisRequest) {
-    this.calls.push(req);
-    if (this.delayMs) await new Promise((r) => setTimeout(r, this.delayMs));
-    if (this.behaviour === 'timeout') throw new AiError('AI_TIMEOUT', 'The AI service took too long to respond. Your documents are safe, please retry.');
-    if (this.behaviour === 'malformed') return { raw: { analyses: [{ fieldKey: req.changes[0].fieldKey, affectedDepartment: 'MARKETING' }] }, model: 'fake' };
-
-    const analyses = req.changes.map((c) => ({
-      fieldKey: c.fieldKey,
-      affectedDepartment: c.fieldKey.includes('gallery') ? 'SALES' : 'MARKETING',
-      businessImpact: `${c.fieldName} changed, which may affect customer-facing material.`,
-      suggestedAction: `Review materials that mention the ${c.fieldName.toLowerCase()}.`,
-      impactInferred: true,
-      confidence: 'MEDIUM',
-      uncertaintyNote: 'The impact is inferred from the change, not stated in the brief.',
-      ...(this.behaviour === 'sneaky-values' ? { oldValue: 'granite', newValue: 'glass' } : {}),
-    }));
-    if (this.behaviour === 'invented') {
-      analyses.push({ ...analyses[0], fieldKey: 'roof-colour' });
-    }
-    return { raw: { analyses }, model: 'fake-model', promptTokens: 100, completionTokens: 60 };
-  }
-}
 
 let ai: FakeAnalyzer;
 

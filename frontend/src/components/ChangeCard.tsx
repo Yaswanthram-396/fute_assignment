@@ -1,5 +1,7 @@
-import type { Change, ChangeType, Confidence, Department } from '../api/projects'
+import type { Change, ChangeType, Confidence, DecisionEntry, Department } from '../api/projects'
+import { formatDateTime } from '../lib/format'
 import { Badge } from './Badge'
+import { StatusBadge } from './StatusBadge'
 
 const DEPARTMENT_LABEL: Record<Department, string> = {
   MARKETING: 'Marketing',
@@ -10,7 +12,21 @@ const DEPARTMENT_LABEL: Record<Department, string> = {
 const TYPE_LABEL: Record<ChangeType, string> = { CHANGED: 'Changed', ADDED: 'Added', REMOVED: 'Removed' }
 const CONFIDENCE_TONE: Record<Confidence, 'green' | 'amber' | 'red'> = { HIGH: 'green', MEDIUM: 'amber', LOW: 'red' }
 
-export function ChangeCard({ change, oldVersion, newVersion }: { change: Change; oldVersion: number; newVersion: number }) {
+// The fields a card needs. Both the Designer's comparison view and the
+// Reviewer's detail view provide these.
+export type ChangeCardData = Omit<Change, 'fieldKey' | 'createdAt' | 'approvals'>
+
+export function ChangeCard({
+  change,
+  oldVersion,
+  newVersion,
+  decision,
+}: {
+  change: ChangeCardData
+  oldVersion: number
+  newVersion: number
+  decision?: DecisionEntry | null
+}) {
   return (
     <article className="rounded-lg border border-slate-200 bg-white p-5">
       <header className="flex flex-wrap items-center justify-between gap-2">
@@ -18,8 +34,20 @@ export function ChangeCard({ change, oldVersion, newVersion }: { change: Change;
           <h3 className="text-base font-semibold">{change.fieldName}</h3>
           <Badge>{TYPE_LABEL[change.changeType]}</Badge>
         </div>
-        <Badge tone="amber">Pending review</Badge>
+        <StatusBadge status={change.status} />
       </header>
+
+      {decision && (
+        <p
+          className={`mt-3 rounded px-3 py-2 text-sm ${decision.decision === 'APPROVED' ? 'bg-green-50 text-green-800' : 'bg-red-50 text-red-800'}`}
+        >
+          <span className="font-medium">
+            {decision.decision === 'APPROVED' ? 'Approved' : 'Rejected'} by {decision.reviewer.name}
+          </span>{' '}
+          on {formatDateTime(decision.createdAt)}
+          {decision.comment && <span className="block pt-1">“{decision.comment}”</span>}
+        </p>
+      )}
 
       {/* Facts: straight from the document comparison, not from the AI. */}
       <div className="mt-4 grid gap-3 sm:grid-cols-2">

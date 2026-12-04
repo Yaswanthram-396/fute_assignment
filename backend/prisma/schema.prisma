@@ -24,6 +24,7 @@ model Organisation {
   documents   Document[]
   comparisons Comparison[]
   changes     Change[]
+  approvals   Approval[]
 
   @@map("organisations")
 }
@@ -42,6 +43,7 @@ model User {
   refreshTokens RefreshToken[]
   documents     Document[]
   comparisons   Comparison[]
+  approvals     Approval[]
 
   @@index([organisationId, role])
   @@map("users")
@@ -200,10 +202,40 @@ model Change {
 
   organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
   comparison   Comparison   @relation(fields: [comparisonId, organisationId], references: [id, organisationId], onDelete: Restrict)
+  approvals    Approval[]
 
   @@unique([comparisonId, fieldKey])
+  // Lets Approval reference (change, organisation) together.
+  @@unique([id, organisationId])
   @@index([organisationId, status])
   @@map("changes")
+}
+
+enum ApprovalDecision {
+  APPROVED
+  REJECTED
+}
+
+// The audit record of a reviewer's decision. Rows are only ever inserted, never
+// updated or deleted by the app. The unique changeId means a change can be
+// decided exactly once; to allow reversals later, drop that constraint and keep
+// the newest row per change as the current decision.
+model Approval {
+  id             String           @id @default(uuid())
+  organisationId String
+  changeId       String
+  reviewerId     String
+  decision       ApprovalDecision
+  comment        String?
+  createdAt      DateTime         @default(now())
+
+  organisation Organisation @relation(fields: [organisationId], references: [id], onDelete: Restrict)
+  change       Change       @relation(fields: [changeId, organisationId], references: [id, organisationId], onDelete: Restrict)
+  reviewer     User         @relation(fields: [reviewerId], references: [id], onDelete: Restrict)
+
+  @@unique([changeId])
+  @@index([organisationId, createdAt])
+  @@map("approvals")
 }
 
 // Refresh tokens are opaque random strings. Only a SHA-256 hash is stored, so a

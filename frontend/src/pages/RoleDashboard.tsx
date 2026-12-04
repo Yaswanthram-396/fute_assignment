@@ -69,7 +69,7 @@ function Item({ label, children }: { label: string; children: React.ReactNode })
 
 // Calls every role's endpoint with the current token so the backend's role
 // enforcement is visible: only your own role returns 200, the others 403.
-function AccessProbe() {
+export function AccessProbe() {
   const [results, setResults] = useState<Record<string, number> | null>(null)
   const [busy, setBusy] = useState(false)
 

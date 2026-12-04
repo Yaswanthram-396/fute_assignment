@@ -9,6 +9,7 @@ import { comparisonRouter } from './routes/comparison.routes';
 import { dashboardRouter } from './routes/dashboard.routes';
 import { documentRouter } from './routes/document.routes';
 import { projectRouter } from './routes/project.routes';
+import { changeRouter, reviewRouter } from './routes/review.routes';
 
 export function createApp() {
   const app = express();
@@ -34,6 +35,8 @@ export function createApp() {
   app.use('/api/projects', projectRouter);
   app.use('/api/documents', documentRouter);
   app.use('/api/comparisons', comparisonRouter);
+  app.use('/api/reviews', reviewRouter);
+  app.use('/api/changes', changeRouter);
 
   app.use(notFoundHandler);
   app.use(errorHandler);
