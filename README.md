@@ -1,6 +1,6 @@
 # Project Change Desk
 
-Multi-tenant app where design teams upload project document versions and other departments review and act on the changes. This repository currently contains authentication and role-based access (Phase 1-2) and **projects, document upload and versioning (Phase 3)**. AI comparison, review and notifications come in later phases (see `CLAUDE.md`).
+Multi-tenant app where design teams upload project document versions and other departments review and act on the changes. This repository currently contains authentication and role-based access (Phase 1-2) **projects, document upload and versioning (Phase 3)** and **AI-powered version comparison (Phase 4)**. Approval, review and notifications come in later phases (see `CLAUDE.md`).
 
 ```
 frontend/   React + TypeScript + Tailwind + React Router (Vite)
@@ -103,6 +103,61 @@ Errors always look like `{ "error": { "code", "message" } }`; stack traces are n
 1. Sign in as `designer@alpha.test`, open **Cedar Heights**.
 2. Upload `samples/cedar-heights-v1.txt`, then `samples/cedar-heights-v2.txt`. Both appear in the history (v2 on top); **View text** on v1 still shows the limestone text.
 3. Sign out, sign in as `reviewer@beta.test`. Only Maple Court is listed, and opening the Cedar Heights URL (or calling `/api/projects/<id>/documents`) returns not found.
+
+## AI-powered comparison (Phase 4)
+
+A Designer picks two versions of a project's document and runs **Compare versions**. Nothing is approved here; every generated change starts as `PENDING` (review comes in the next phase).
+
+**How it works** (`backend/src/services/comparison.service.ts`):
+
+1. **Deterministic facts first.** `comparison/fieldExtractor.ts` reads `Label: value` statements (one per line or as a paragraph; the `Project:` title line is skipped). `comparison/documentDiff.ts` compares them and produces `CHANGED`, `ADDED` and `REMOVED` fields plus the unchanged ones. Old value, new value and evidence (the exact sentence from each version) come only from here.
+2. **AI interprets only the differences.** Only the changed fields are sent to OpenAI (never the whole documents, never unchanged fields). The model returns, per change: affected department, business impact, suggested action, whether the impact is inferred, confidence and an uncertainty note. It is never asked for old/new values, so it cannot alter them.
+3. **The output is untrusted until validated.** A strict JSON schema is sent to OpenAI (structured outputs), and the response is validated again with zod: exact shape and enums, exactly one analysis per detected change, no unknown field (an "invented" change rejects the whole response), and an uncertainty note is required whenever confidence is not HIGH or the department is UNKNOWN.
+4. **Saved atomically.** The changes and the comparison's `COMPLETED` status are written in one transaction. On any failure the comparison is `FAILED` with an `errorCode` and a user-safe `errorMessage`; no changes are stored and the documents are untouched.
+
+**Duplicates and retries**: there is one comparison per `(oldDocument, newDocument)` pair (unique constraint). Requesting it again returns the existing result without another AI call; a `FAILED` one is re-run in place (`attempts` increases). Simultaneous identical requests: one wins, the other gets `409 COMPARISON_IN_PROGRESS`. A run that crashed mid-way becomes retryable after 3 minutes.
+
+**Failure modes handled**: missing API key (`AI_NOT_CONFIGURED`), timeout (`AI_TIMEOUT`), rate limit or quota (`AI_RATE_LIMITED`), rejected key (`AI_AUTH_FAILED`), provider outage (`AI_UNAVAILABLE`), malformed or incomplete output (`AI_INVALID_RESPONSE`), documents with no `Field: value` statements (`UNSUPPORTED_DOCUMENT_STRUCTURE`), no differences (completes with zero changes and no AI call).
+
+| Method | Path                                | Roles              | Notes                                   |
+| ------ | ----------------------------------- | ------------------ | --------------------------------------- |
+| POST   | `/api/projects/:id/compare`         | DESIGNER           | `{ oldDocumentId, newDocumentId }`; 201 new, 200 existing |
+| GET    | `/api/projects/:id/comparisons`     | DESIGNER, REVIEWER | history with change counts              |
+| GET    | `/api/comparisons/:id`              | DESIGNER, REVIEWER | full result with changes                |
+| POST   | `/api/comparisons/:id/retry`        | DESIGNER           | re-runs a failed comparison             |
+
+Validation: both documents must exist in the caller's organisation (otherwise 404), belong to the project in the URL (422), be different, and the "new" one must have the higher version number (422).
+
+**Configuration** (`backend/.env`): `OPENAI_API_KEY`, `OPENAI_MODEL` (default `gpt-4o-mini`), `OPENAI_TIMEOUT_MS` (30000), `OPENAI_MAX_RETRIES` (1). The key is read only on the server. Without it the app runs and comparisons fail with a clear message.
+
+**Example result** (`GET /api/comparisons/:id`, trimmed; AI values shown are illustrative):
+
+```json
+{
+  "status": "COMPLETED",
+  "oldDocument": { "versionNumber": 1, "fileName": "cedar-heights-v1.txt" },
+  "newDocument": { "versionNumber": 2, "fileName": "cedar-heights-v2.txt" },
+  "unchangedFields": [{ "field": "Apartment mix", "value": "2 and 3 BHK" }],
+  "changes": [
+    {
+      "fieldName": "Entrance facade", "changeType": "CHANGED",
+      "oldValue": "limestone", "newValue": "terracotta",
+      "oldEvidence": "Entrance facade: limestone.", "newEvidence": "Entrance facade: terracotta.",
+      "affectedDepartment": "MARKETING",
+      "businessImpact": "Brochures and visuals that show the limestone entrance may now be inaccurate.",
+      "suggestedAction": "Review marketing materials and project visuals to reflect the terracotta facade.",
+      "impactInferred": true, "confidence": "HIGH", "uncertaintyNote": null,
+      "status": "PENDING"
+    }
+  ]
+}
+```
+
+**Cost**: a comparison is one request with roughly 500-1,000 input tokens and a few hundred output tokens, which on a small model such as `gpt-4o-mini` is a fraction of a US cent (check current OpenAI pricing). Token counts and latency are stored on each comparison (`promptTokens`, `completionTokens`, `latencyMs`). Cost is bounded by sending only differences, capping a comparison at 40 changes, never calling the model for identical documents or for an already completed pair, and limiting retries.
+
+**Verified against the real OpenAI API** (`gpt-4o-mini`): the strict-schema request is accepted, a Cedar Heights comparison takes about 5 s and roughly 800 prompt + 300 completion tokens (a few hundredths of a cent), a bad key maps to `AI_AUTH_FAILED`, a timeout maps to `AI_TIMEOUT`, and instructions hidden inside a document value are ignored. The automated tests never call OpenAI (they use a fake analyzer).
+
+**Extraction limits**: PDFs wrap lines, so the extractor rejoins a line onto the previous one unless the previous line ended a sentence or the line starts a capitalised `Label:`. A label wrapped so its continuation is also capitalised ("Sales Gallery" / "Opening: ...") is misread, and a prose line directly after a field line with no full stop is absorbed into that field's value. Scanned PDFs are rejected at upload. A more flexible extractor can replace `fieldExtractor.ts` without touching the rest.
 
 ## Deployment notes
 

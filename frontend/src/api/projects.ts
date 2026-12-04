@@ -51,3 +51,89 @@ export async function uploadDocument(projectId: string, file: File): Promise<Doc
   form.append('file', file)
   return (await api.post<{ data: DocumentSummary }>(`/projects/${projectId}/documents`, form)).data.data
 }
+
+// ---------------------------------------------------------------------------
+// Comparisons
+// ---------------------------------------------------------------------------
+
+export type ComparisonStatus = 'PROCESSING' | 'COMPLETED' | 'FAILED'
+export type ChangeType = 'CHANGED' | 'ADDED' | 'REMOVED'
+export type Department = 'MARKETING' | 'SALES' | 'OPERATIONS' | 'UNKNOWN'
+export type Confidence = 'HIGH' | 'MEDIUM' | 'LOW'
+export type ChangeStatus = 'PENDING' | 'APPROVED' | 'REJECTED'
+
+export interface Change {
+  id: string
+  fieldKey: string
+  fieldName: string
+  changeType: ChangeType
+  oldValue: string | null
+  newValue: string | null
+  oldEvidence: string | null
+  newEvidence: string | null
+  affectedDepartment: Department
+  businessImpact: string
+  suggestedAction: string
+  impactInferred: boolean
+  confidence: Confidence
+  uncertaintyNote: string | null
+  status: ChangeStatus
+  createdAt: string
+}
+
+interface DocumentRef {
+  id: string
+  versionNumber: number
+  fileName: string
+}
+
+export interface ComparisonSummary {
+  id: string
+  projectId: string
+  status: ComparisonStatus
+  attempts: number
+  errorCode: string | null
+  errorMessage: string | null
+  aiModel: string | null
+  latencyMs: number | null
+  unchangedFields: { field: string; value: string }[]
+  createdAt: string
+  completedAt: string | null
+  oldDocument: DocumentRef
+  newDocument: DocumentRef
+  createdBy: { id: string; name: string }
+  changeCount: number
+}
+
+export interface ComparisonDetail extends Omit<ComparisonSummary, 'changeCount'> {
+  changes: Change[]
+}
+
+// The AI step can take a while (OpenAI timeout plus one retry), so allow more
+// time than the default before giving up on the request.
+const COMPARE_TIMEOUT_MS = 120_000
+
+export async function listComparisons(projectId: string): Promise<ComparisonSummary[]> {
+  return (await api.get<{ data: ComparisonSummary[] }>(`/projects/${projectId}/comparisons`)).data.data
+}
+
+export async function getComparison(id: string): Promise<ComparisonDetail> {
+  return (await api.get<{ data: ComparisonDetail }>(`/comparisons/${id}`)).data.data
+}
+
+export async function compareVersions(
+  projectId: string,
+  oldDocumentId: string,
+  newDocumentId: string,
+): Promise<ComparisonDetail> {
+  const res = await api.post<{ data: ComparisonDetail }>(
+    `/projects/${projectId}/compare`,
+    { oldDocumentId, newDocumentId },
+    { timeout: COMPARE_TIMEOUT_MS },
+  )
+  return res.data.data
+}
+
+export async function retryComparison(id: string): Promise<ComparisonDetail> {
+  return (await api.post<{ data: ComparisonDetail }>(`/comparisons/${id}/retry`, undefined, { timeout: COMPARE_TIMEOUT_MS })).data.data
+}

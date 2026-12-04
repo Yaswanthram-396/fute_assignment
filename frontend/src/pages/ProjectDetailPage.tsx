@@ -4,6 +4,7 @@ import { errorMessage } from '../api/client'
 import { getProject, listDocuments, type DocumentSummary, type Project } from '../api/projects'
 import { useAuth } from '../auth/AuthContext'
 import { ROLE_HOME } from '../auth/types'
+import { ComparisonSection } from '../components/ComparisonSection'
 import { DocumentHistory } from '../components/DocumentHistory'
 import { DocumentUpload } from '../components/DocumentUpload'
 
@@ -57,6 +58,7 @@ export function ProjectDetailPage() {
 
       {user?.role === 'DESIGNER' && <DocumentUpload projectId={project.id} onUploaded={() => void reload()} />}
       <DocumentHistory documents={documents} />
+      <ComparisonSection projectId={project.id} documents={documents} canCompare={user?.role === 'DESIGNER'} />
     </div>
   )
 }
