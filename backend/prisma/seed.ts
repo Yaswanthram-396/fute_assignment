@@ -16,6 +16,9 @@ const users = [
   { org: 'alpha', name: 'Arun Reviewer', email: 'reviewer@alpha.test', role: Role.REVIEWER },
   { org: 'alpha', name: 'Maya Marketing', email: 'marketing@alpha.test', role: Role.MARKETING },
   { org: 'beta', name: 'Ben Reviewer', email: 'reviewer@beta.test', role: Role.REVIEWER },
+  // Beta also gets a Designer and a Marketing user, so every role can be tried in both organisations.
+  { org: 'beta', name: 'Bella Designer', email: 'designer@beta.test', role: Role.DESIGNER },
+  { org: 'beta', name: 'Bruno Marketing', email: 'marketing@beta.test', role: Role.MARKETING },
 ];
 
 const projects = [

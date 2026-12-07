@@ -42,6 +42,8 @@ All use the password from `SEED_PASSWORD` (default `Password123!`).
 | Alpha        | Reviewer  | reviewer@alpha.test    |
 | Alpha        | Marketing | marketing@alpha.test   |
 | Beta         | Reviewer  | reviewer@beta.test     |
+| Beta         | Designer  | designer@beta.test     |
+| Beta         | Marketing | marketing@beta.test    |
 
 ## Tests
 
@@ -230,6 +232,36 @@ One shell for every role: a sidebar with role-specific navigation (drawer on pho
 ## Deployment notes
 
 Frontend and backend can be separate services. If they live on different sites set `COOKIE_SAMESITE=none`, `COOKIE_SECURE=true`, `CORS_ORIGINS=<frontend origin>` on the backend and `VITE_API_URL=<backend>/api` on the frontend. Run `npm run build && npm run db:deploy && npm start` for the backend.
+
+### Deploying the backend and database on Railway
+
+`backend/railway.json` already holds the build, start, pre-deploy migration and health-check settings, so the service needs only variables.
+
+1. **Database**: in a Railway project choose *New → Database → PostgreSQL*.
+2. **Backend**: *New → GitHub Repo*, pick this repository, and set the service's **Root Directory** to `backend`.
+3. **Variables** on the backend service (Raw Editor):
+
+```
+DATABASE_URL=${{Postgres.DATABASE_URL}}
+NODE_ENV=production
+JWT_ACCESS_SECRET=<48+ random characters>
+JWT_REFRESH_SECRET=<a different 48+ random characters>
+CORS_ORIGINS=https://<your-frontend-origin>
+COOKIE_SECURE=true
+COOKIE_SAMESITE=none
+OPENAI_API_KEY=<your key>
+```
+
+   Generate each secret with `node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"`. `${{Postgres.DATABASE_URL}}` is a Railway reference to the database service's private URL (use the name of your database service). `COOKIE_SAMESITE=none` with `COOKIE_SECURE=true` is needed when the frontend is on a different domain.
+4. **Public URL**: backend service → *Settings → Networking → Generate Domain*. Set the frontend's `VITE_API_URL` to `https://<that-domain>/api` and rebuild the frontend.
+5. **What happens on each deploy**: Railway runs `npm run build` (`prisma generate` + `tsc`), then the pre-deploy command `npm run db:deploy` (`prisma migrate deploy`, so the schema is migrated before the new version takes traffic), then `npm start`, and waits for `GET /api/health`.
+6. **Seed the test accounts once**: copy the database's *public* URL (`DATABASE_PUBLIC_URL`, the private one only works inside Railway) and run, from `backend/`:
+
+```powershell
+$env:DATABASE_URL = "<DATABASE_PUBLIC_URL>"; npm run db:seed
+```
+
+**Uploaded files**: Railway containers have a temporary disk, so the stored copy of each uploaded original is lost on redeploy. The extracted text and every version stay in PostgreSQL, so the app keeps working. To keep the originals, attach a Railway Volume to the backend service and set `STORAGE_DIR` to its mount path.
 
 ## Known limitations (current phase)
 

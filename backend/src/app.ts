@@ -16,6 +16,10 @@ export function createApp() {
   const app = express();
 
   app.disable('x-powered-by');
+  // Behind a hosting platform's proxy (Railway, Render) the client IP arrives in
+  // X-Forwarded-For. Trust exactly one hop so the login rate limit counts real
+  // clients instead of the proxy, and so a client cannot spoof its own IP.
+  if (env.isProd) app.set('trust proxy', 1);
   app.use(helmet());
   app.use(
     cors({

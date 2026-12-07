@@ -1,0 +1,9 @@
+node_modules
+dist
+.env
+.env.local
+*.log
+# Local upload folder only (anchored to this directory).
+/storage/
+# The source folder named storage is code and must always be uploaded/built.
+!/src/storage/

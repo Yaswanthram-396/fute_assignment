@@ -1,18 +1,42 @@
-import { Eye, EyeOff, FileDiff, ShieldCheck, Users } from 'lucide-react'
+import { Eye, EyeOff, FileDiff, KeyRound, ShieldCheck, Users } from 'lucide-react'
 import { useState, type FormEvent, type InputHTMLAttributes } from 'react'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { errorMessage } from '../api/client'
 import { useAuth } from '../auth/AuthContext'
 import { ROLE_HOME } from '../auth/types'
+import { Badge } from '../components/Badge'
 import { Logo } from '../components/shell/Logo'
 import { Button } from '../components/ui/Button'
 import { Field, Input } from '../components/ui/forms'
 import { Alert } from '../components/ui/feedback'
+import { initials } from '../lib/format'
 
 const POINTS = [
   { icon: FileDiff, title: 'See exactly what changed', text: 'Every revision is compared with the last, with evidence from both versions.' },
   { icon: ShieldCheck, title: 'Nothing goes out unreviewed', text: 'Changes reach Marketing only after an authorised reviewer approves them.' },
   { icon: Users, title: 'Built for every team', text: 'Designers, reviewers and marketing each work in a view made for them.' },
+]
+
+// Test accounts for the assessment demo. They are seeded by `npm run db:seed`.
+// Remove this block (and DEMO_PASSWORD) before the app holds real users.
+const DEMO_PASSWORD = 'Password123!'
+const DEMO_ACCOUNTS = [
+  {
+    organisation: 'Alpha',
+    users: [
+      { name: 'Alice Designer', email: 'designer@alpha.test', role: 'Designer' },
+      { name: 'Arun Reviewer', email: 'reviewer@alpha.test', role: 'Reviewer' },
+      { name: 'Maya Marketing', email: 'marketing@alpha.test', role: 'Marketing' },
+    ],
+  },
+  {
+    organisation: 'Beta',
+    users: [
+      { name: 'Bella Designer', email: 'designer@beta.test', role: 'Designer' },
+      { name: 'Ben Reviewer', email: 'reviewer@beta.test', role: 'Reviewer' },
+      { name: 'Bruno Marketing', email: 'marketing@beta.test', role: 'Marketing' },
+    ],
+  },
 ]
 
 export function LoginPage() {
@@ -52,9 +76,9 @@ export function LoginPage() {
   }
 
   return (
-    <div className="grid min-h-screen lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+    <div className="grid h-dvh grid-rows-[minmax(0,1fr)] overflow-hidden lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
       {/* Brand panel */}
-      <aside className="relative hidden flex-col justify-between overflow-hidden bg-brand p-12 text-white lg:flex">
+      <aside className="relative hidden min-h-0 flex-col overflow-hidden bg-brand px-12 py-10 text-white lg:flex xl:px-16">
         <div
           aria-hidden
           className="absolute inset-0 opacity-[0.07]"
@@ -67,7 +91,7 @@ export function LoginPage() {
         <div className="relative">
           <Logo inverted />
         </div>
-        <div className="relative max-w-md">
+        <div className="relative my-auto w-full max-w-md py-8">
           <h2 className="text-3xl font-semibold leading-tight tracking-tight">
             When the design changes, everyone who needs to know, knows.
           </h2>
@@ -89,15 +113,15 @@ export function LoginPage() {
       </aside>
 
       {/* Form */}
-      <main className="flex items-center justify-center px-6 py-12">
-        <div className="w-full max-w-sm">
-          <div className="mb-10 lg:hidden">
+      <main className="flex min-h-0 flex-col overflow-y-auto px-6 py-8 sm:px-10">
+        <div className="mx-auto my-auto flex max-h-full w-full max-w-[440px] flex-col">
+          <div className="mb-8 lg:hidden">
             <Logo />
           </div>
           <h1 className="text-2xl font-semibold text-ink">Sign in</h1>
           <p className="mt-1 text-sm text-muted">Use your work account to open your workspace.</p>
 
-          <form onSubmit={onSubmit} noValidate className="mt-8 space-y-5">
+          <form onSubmit={onSubmit} noValidate className="mt-6 space-y-4">
             {serverError && <Alert tone="error">{serverError}</Alert>}
 
             <Field label="Email" error={errors.email}>
@@ -119,6 +143,60 @@ export function LoginPage() {
               {submitting ? 'Signing in…' : 'Sign in'}
             </Button>
           </form>
+
+          <section aria-labelledby="demo-accounts" className="mt-6 flex min-h-[15rem] flex-col rounded-xl border border-line bg-soft/60 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 id="demo-accounts" className="text-sm font-semibold text-ink">
+                  Demo accounts
+                </h2>
+                <p className="mt-0.5 text-xs text-muted">Select one to fill in the form, then press Sign in.</p>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-1.5 rounded-md border border-line bg-surface px-2 py-1 text-xs text-muted">
+                <KeyRound className="size-3.5 text-sage" aria-hidden />
+                Password <code className="font-mono font-medium text-ink">{DEMO_PASSWORD}</code>
+              </span>
+            </div>
+
+            <div className="mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto pr-1">
+              {DEMO_ACCOUNTS.map((group) => (
+                <div key={group.organisation}>
+                  <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted">{group.organisation} organisation</p>
+                  <ul className="space-y-1.5">
+                    {group.users.map((u) => {
+                      const selected = email === u.email
+                      return (
+                        <li key={u.email}>
+                          <button
+                            type="button"
+                            aria-pressed={selected}
+                            onClick={() => {
+                              setEmail(u.email)
+                              setPassword(DEMO_PASSWORD)
+                              setErrors({})
+                              setServerError(null)
+                            }}
+                            className={`flex w-full items-center gap-3 rounded-lg border px-3 py-2 text-left transition-colors ${
+                              selected ? 'border-brand bg-surface ring-1 ring-brand' : 'border-line bg-surface hover:border-sage'
+                            }`}
+                          >
+                            <span className="flex size-8 shrink-0 items-center justify-center rounded-full bg-sage-soft text-xs font-semibold text-brand">
+                              {initials(u.name)}
+                            </span>
+                            <span className="min-w-0 flex-1">
+                              <span className="block truncate text-sm font-medium text-ink">{u.name}</span>
+                              <span className="block truncate text-xs text-muted">{u.email}</span>
+                            </span>
+                            <Badge tone="blue">{u.role}</Badge>
+                          </button>
+                        </li>
+                      )
+                    })}
+                  </ul>
+                </div>
+              ))}
+            </div>
+          </section>
         </div>
       </main>
     </div>
